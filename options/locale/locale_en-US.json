@@ -3603,6 +3603,8 @@
   "agent.role_summary": "Titles and summaries",
   "agent.role_decision": "Decisions: what to do where a person would be asked",
   "agent.roles_title": "Model roles",
+  "agent.roles_decision_model": "Decision model",
+  "agent.roles_decision_model_help": "The model that judges: whether a call may go ahead without a person, and what to do where the agent would otherwise have asked one. Leave it unassigned to have the session's own model decide.",
   "agent.roles_help": "Every session answers with the model assigned to its role.",
   "agent.roles_light": "small jobs",
   "agent.roles_preset_applied": "Every role now answers from the %s split",

@@ -315,14 +315,15 @@ test.describe.serial('agent', () => {
     await page.goto('/-/admin/agent/skills');
     await expect(page.locator('button.show-modal[data-modal="#agent-skill-modal"]')).toBeVisible();
 
-    // the roles page offers the tiers an instance pays for, and the ways to split the roles
+    // the roles page offers the tiers an instance pays for, the ways to split the roles, and one
+    // control per role: what decides is set by the same control a reader picks it in
     await page.goto('/-/admin/agent/roles');
     // the selects are the native fields Fomantic replaces, so they are present rather than visible
     await expect(page.locator('select[name="cheap"]')).toHaveCount(1);
     await expect(page.locator('select[name="strong"]')).toHaveCount(1);
-    await expect(page.locator('select[name="decision"]')).toHaveCount(1);
     await expect(page.locator('button[name="preset"][value="balanced"]')).toBeVisible();
     await expect(page.locator('select[name="role_decision"]')).toHaveCount(1);
+    await expect(page.locator('select[name="role_resident"]')).toHaveCount(1);
 
     await page.goto('/-/admin/agent/runs');
     const row = page.locator('.agent-runs tbody tr[data-run-id]').first();

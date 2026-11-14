@@ -72,6 +72,7 @@ func ModelRoles(ctx *context.Context) {
 		byClass[row.Class] = append(byClass[row.Class], row)
 	}
 	ctx.Data["RowsByClass"] = byClass
+	ctx.Data["DecisionRef"] = refs[agent_model.ModelRoleDecision]
 	ctx.HTML(http.StatusOK, tplModelRoles)
 }
 
@@ -82,7 +83,7 @@ func ModelRolesPreset(ctx *context.Context) {
 	models := agent_service.RoleModels{
 		Cheap:    ctx.FormTrim("cheap"),
 		Strong:   ctx.FormTrim("strong"),
-		Decision: ctx.FormTrim("decision"),
+		Decision: ctx.FormTrim("role_decision"),
 	}
 	for _, ref := range []string{models.Cheap, models.Strong, models.Decision} {
 		if ref == "" {
