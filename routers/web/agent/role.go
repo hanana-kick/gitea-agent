@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -108,21 +109,35 @@ func ModelRolesPreset(ctx *context.Context) {
 
 // ModelRolesPost stores the model of every role.
 func ModelRolesPost(ctx *context.Context) {
+	// every choice is read and checked before any of them is stored, so a page that fails says why
+	// and leaves the roles it had
+	refs := make(map[string]string, len(agent_model.ModelRoleOptions))
 	for _, role := range agent_model.ModelRoleOptions {
 		ref := ctx.FormTrim("role_" + role)
-		if ref != "" {
-			allowed, err := agent_service.CanUseModelRef(ctx, ref)
-			if err != nil {
-				ctx.ServerError("CanUseModelRef", err)
-				return
-			}
-			if !allowed {
-				ctx.Flash.Error(ctx.Tr("agent.roles_invalid", ctx.Tr("agent.role_"+role)))
-				ctx.Redirect(setting.AppSubURL + modelRolesURL)
-				return
-			}
+		if ref == "" {
+			refs[role] = ""
+			continue
 		}
-		if err := agent_service.SetModelRoleRef(ctx, role, ref); err != nil {
+		allowed, err := agent_service.CanUseModelRef(ctx, ref)
+		if err != nil {
+			ctx.ServerError("CanUseModelRef", err)
+			return
+		}
+		if !allowed {
+			ctx.Flash.Error(ctx.Tr("agent.roles_invalid", ctx.Tr("agent.role_"+role)))
+			ctx.Redirect(setting.AppSubURL + modelRolesURL)
+			return
+		}
+		if err := agent_service.CanAssignRoleRef(ctx, role, ref); err != nil {
+			// an administrator can act on this: the form is told, not a server error page
+			ctx.Flash.Error(fmt.Sprintf("%s: %s", ctx.Tr("agent.role_"+role), err.Error()))
+			ctx.Redirect(setting.AppSubURL + modelRolesURL)
+			return
+		}
+		refs[role] = ref
+	}
+	for _, role := range agent_model.ModelRoleOptions {
+		if err := agent_service.SetModelRoleRef(ctx, role, refs[role]); err != nil {
 			ctx.ServerError("SetModelRoleRef", err)
 			return
 		}

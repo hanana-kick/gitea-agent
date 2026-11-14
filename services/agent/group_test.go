@@ -140,3 +140,32 @@ func containsRef(options []ModelOption, ref string) bool {
 	}
 	return false
 }
+
+// A group answers the roles that ask for what it fronts, and a refusal says what to do about it: an
+// administrator hitting it has to be able to act on the message rather than guess.
+func TestAGroupAnswersTheRolesThatAskForWhatItFronts(t *testing.T) {
+	require.NoError(t, unittest.PrepareTestDatabase())
+	ctx := context.Background()
+	provider, chatMember, decisionMember := groupClassFixture(t)
+
+	chat, err := CreateModelGroup(ctx, ModelGroupOptions{Name: "the writers", Members: []GroupMemberTarget{chatMember}})
+	require.NoError(t, err)
+	deciders, err := CreateModelGroup(ctx, ModelGroupOptions{Name: "the deciders", Decisions: true, Members: []GroupMemberTarget{decisionMember}})
+	require.NoError(t, err)
+
+	err = CanAssignRoleRef(ctx, agent_model.ModelRoleDecision, ModelRefForGroup(chat.Slug))
+	require.Error(t, err, "a group that writes was taken for the role that decides")
+	assert.Contains(t, err.Error(), "fronts what answers a chat", "the refusal does not say what is wrong")
+	assert.Contains(t, err.Error(), "make a group of the models that decide", "the refusal does not say what to do")
+
+	require.NoError(t, CanAssignRoleRef(ctx, agent_model.ModelRoleDecision, ModelRefForGroup(deciders.Slug)))
+	require.NoError(t, CanAssignRoleRef(ctx, agent_model.ModelRoleRepository, ModelRefForGroup(chat.Slug)))
+
+	err = CanAssignRoleRef(ctx, agent_model.ModelRoleRepository, ModelRefForGroup(deciders.Slug))
+	require.Error(t, err, "a group that decides was taken for a role that writes")
+	assert.Contains(t, err.Error(), "fronts what decides")
+
+	// a single model is not held to a group's kind: an instance may point a role at any model
+	require.NoError(t, CanAssignRoleRef(ctx, agent_model.ModelRoleDecision, ModelRefForProvider(provider.ID, "acme/chat-one")))
+	require.NoError(t, CanAssignRoleRef(ctx, agent_model.ModelRoleDecision, ""))
+}

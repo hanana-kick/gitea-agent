@@ -47,23 +47,40 @@ func ModelRoleRef(ctx context.Context, role string) (string, error) {
 	return row.ModelRef, nil
 }
 
+// CanAssignRoleRef reports whether a reference may answer a role. A group answers only the roles
+// that ask for what it fronts, and the message says which of the two it is about, because an
+// administrator can act on that: the group is given the kind it should front, or another is made.
+func CanAssignRoleRef(ctx context.Context, role, ref string) error {
+	if role == "" || ref == "" || !IsGroupRef(ref) {
+		return nil
+	}
+	if !agent_model.IsValidModelRole(role) {
+		return fmt.Errorf("unknown model role %q", role)
+	}
+	group, err := GetModelGroupBySlug(ctx, strings.TrimPrefix(ref, modelRefGroup+":"))
+	if err != nil {
+		return err
+	}
+	if group == nil {
+		return fmt.Errorf("there is no group named %q", ref)
+	}
+	decides := agent_model.ModelRoleClassOf(role) == agent_model.ModelRoleClassDecision
+	if group.Decisions == decides {
+		return nil
+	}
+	if decides {
+		return fmt.Errorf("the group %q fronts what answers a chat, and this role decides: give that group the kind it should front, or make a group of the models that decide", group.Name)
+	}
+	return fmt.Errorf("the group %q fronts what decides, and this role answers a chat: give that group the kind it should front, or make a group of the models that write", group.Name)
+}
+
 // SetModelRoleRef assigns a model to a role; an empty reference clears it.
 func SetModelRoleRef(ctx context.Context, role, ref string) error {
 	if !agent_model.IsValidModelRole(role) {
 		return fmt.Errorf("unknown model role %q", role)
 	}
-	if IsGroupRef(ref) {
-		group, err := GetModelGroupBySlug(ctx, strings.TrimPrefix(ref, modelRefGroup+":"))
-		if err != nil {
-			return err
-		}
-		if group == nil {
-			return fmt.Errorf("unknown group %q", ref)
-		}
-		decides := agent_model.ModelRoleClassOf(role) == agent_model.ModelRoleClassDecision
-		if group.Decisions != decides {
-			return fmt.Errorf("group %q fronts something else", group.Name)
-		}
+	if err := CanAssignRoleRef(ctx, role, ref); err != nil {
+		return err
 	}
 	row := &agent_model.ModelRole{}
 	has, err := db.GetEngine(ctx).Where("role = ?", role).Get(row)
