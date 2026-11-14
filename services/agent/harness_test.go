@@ -320,3 +320,12 @@ func toolRecord(t *testing.T, conversationID int64, name string) string {
 	}
 	return ""
 }
+
+// readerDecides holds a spec to the path where a call is put to its reader: an instance decides for
+// itself by default, so a spec about a reader answering has to say so.
+func readerDecides(t *testing.T) {
+	t.Helper()
+	previousAutopilot, previousReview := setting.Agent.Autopilot, setting.Agent.ReviewCalls
+	setting.Agent.Autopilot, setting.Agent.ReviewCalls = false, false
+	t.Cleanup(func() { setting.Agent.Autopilot, setting.Agent.ReviewCalls = previousAutopilot, previousReview })
+}

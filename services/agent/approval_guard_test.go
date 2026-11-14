@@ -135,6 +135,7 @@ func TestApprovalOfARunWithNoOwnerAcceptsAnyDecider(t *testing.T) {
 // run it, and the run still ends instead of hanging on a call that can no longer happen.
 func TestApprovalOfAToolSwitchedOffAfterTheCallDoesNotRunIt(t *testing.T) {
 	ctx := context.Background()
+	readerDecides(t)
 	model := newScriptedModel(t, "gitea_read_file", `{"path":"README.md"}`, "the readme is short")
 	conversation, user := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
 	require.NoError(t, agent_tools.SetMode(ctx, "gitea_read_file", agent_tools.PermissionManual, true))

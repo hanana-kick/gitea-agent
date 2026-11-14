@@ -29,7 +29,8 @@ var Agent struct {
 	PriorityKinds []string
 	// Autopilot lets a run decide for itself instead of asking a reader: a call it would put to
 	// someone is reviewed by the model and goes on, and a question is answered with what the run
-	// already knows. A session can turn it on for itself even where the instance leaves it off.
+	// already knows. It is on, because an agent that stops for every call is one nobody leaves
+	// running; a session can turn it off for itself, and so can the instance.
 	Autopilot bool
 	// Instructions names the files a repository leaves for the agent to read before it works in
 	// it, in the order they are read. AGENTS.md is the name agents agree on; an instance can name
@@ -133,7 +134,7 @@ func loadAgentFrom(cfg ConfigProvider) {
 	}
 
 	Agent.ReviewCalls = section.Key("REVIEW_CALLS").MustBool(true)
-	Agent.Autopilot = section.Key("AUTOPILOT").MustBool(false)
+	Agent.Autopilot = section.Key("AUTOPILOT").MustBool(true)
 	if Agent.Autopilot {
 		log.Info("Agent: autopilot is on, so runs decide for themselves instead of asking")
 	}

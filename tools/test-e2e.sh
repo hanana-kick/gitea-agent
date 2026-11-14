@@ -116,6 +116,10 @@ EVENT_SOURCE_UPDATE_TIME = 500ms
 
 [agent]
 USERNAME = e2e-agent
+;; the suite is about what a page does; a run that decides for itself, which an instance does by
+;; default, would leave the reader nothing to do, so this instance asks
+AUTOPILOT = false
+REVIEW_CALLS = false
 
 [log]
 MODE = console

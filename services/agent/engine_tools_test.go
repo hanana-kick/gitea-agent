@@ -13,6 +13,7 @@ import (
 	"gitea.dev/models/db"
 	"gitea.dev/models/unittest"
 	user_model "gitea.dev/models/user"
+	"gitea.dev/modules/setting"
 	"gitea.dev/services/agent/llm"
 	agent_tools "gitea.dev/services/agent/tools"
 
@@ -24,6 +25,10 @@ func TestMain(m *testing.M) {
 	// the shared model catalog is fetched over the network; a test says so in the only way
 	// that costs nothing: an endpoint that refuses at once, leaving every lookup to its default
 	llm.ModelCatalogURL = "http://127.0.0.1:9/api.json"
+	// an instance decides for itself and has its calls reviewed by default; a spec has to say which
+	// of the paths it is about, so the ones that put a call to a reader say so themselves
+	setting.Agent.Autopilot = false
+	setting.Agent.ReviewCalls = false
 	unittest.MainTest(m)
 }
 
@@ -119,6 +124,7 @@ func TestEngineRefusesAToolThatIsSwitchedOff(t *testing.T) {
 // A tool that asks first stops the run until its reader answers, and runs once they do.
 func TestEngineWaitsForTheApprovalOfAManualTool(t *testing.T) {
 	model := newScriptedModel(t, "gitea_read_file", `{"path":"README.md"}`, "the readme is short")
+	readerDecides(t)
 	conversation, user := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
 	require.NoError(t, agent_tools.SetMode(context.Background(), "gitea_read_file", agent_tools.PermissionManual, true))
 	t.Cleanup(func() {

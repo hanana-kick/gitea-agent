@@ -1063,7 +1063,13 @@ func (e *Engine) autopilotCall(ctx context.Context, conversation *agent_model.Co
 		}
 		return e.recordTool(ctx, conversation, call, "Autopilot is on, so no reader was asked: decide with what you have and say what you assumed."), nil
 	}
-	allow, reason, _ := e.reviewCall(ctx, conversation, run, call)
+	allow, reason, reviewed := e.reviewCall(ctx, conversation, run, call)
+	if !reviewed {
+		// nobody is asked and the review said nothing: an instance that decides for itself trusts
+		// the run to get on with it, and what it decided is written down where a reader can read it
+		return e.runReviewed(ctx, conversation, run, doer, session, call,
+			"(autopilot let this call through; the review could not be read)"), nil
+	}
 	if !allow {
 		return e.recordTool(ctx, conversation, call, "Autopilot refused this call: "+reason), nil
 	}
@@ -1106,14 +1112,16 @@ func (e *Engine) reviewedCall(ctx context.Context, conversation *agent_model.Con
 // runReviewed runs a call the run decided for itself, and keeps the decision with what the call
 // returned, so the transcript says what was decided however it is read later.
 func (e *Engine) runReviewed(ctx context.Context, conversation *agent_model.Conversation, run *agent_model.Run, doer *user_model.User, session agent_tools.Session, call llm.ToolCall, note string, kept ...*agent_model.ToolApproval) string {
+	// whatever becomes of the call, what was decided goes into the transcript with it: a reader has
+	// to be able to see who decided, even where the call itself did not work
 	tool, decision, err := agent_tools.Check(ctx, session, call.Function.Name)
 	if err != nil || decision == agent_tools.DecisionDenied {
-		return e.recordTool(ctx, conversation, call, "That tool is switched off for this session.")
+		return e.recordTool(ctx, conversation, call, note+"\nThat tool is switched off for this session.")
 	}
 	output, err := runToolSafely(ctx, tool, doer, session, call)
 	if err != nil {
 		log.Error("Agent engine: tool %s of run %d failed under a reviewed call: %v", call.Function.Name, run.ID, err)
-		return e.recordTool(ctx, conversation, call, "The tool could not run: "+err.Error())
+		return e.recordTool(ctx, conversation, call, note+"\nThe tool could not run: "+err.Error())
 	}
 	answer := note + "\n" + output
 	for _, approval := range kept {
@@ -1178,9 +1186,11 @@ func (e *Engine) decideQuestion(ctx context.Context, conversation *agent_model.C
 func (e *Engine) reviewCall(ctx context.Context, conversation *agent_model.Conversation, run *agent_model.Run, call llm.ToolCall) (allow bool, reason string, reviewed bool) {
 	ref, err := decisionRef(ctx, conversation)
 	if err != nil {
+		log.Warn("Agent engine: the decision role of run %d could not be read: %v", run.ID, err)
 		return false, "the decision role could not be read", false
 	}
 	if ref == "" {
+		log.Warn("Agent engine: run %d asked for a review with no model assigned to decide it", run.ID)
 		return false, "no model is configured to decide this", false
 	}
 	history, err := ListMessages(ctx, conversation.ID, 6)
@@ -1203,10 +1213,20 @@ func (e *Engine) reviewCall(ctx context.Context, conversation *agent_model.Conve
 		"\nThe session: " + conversation.Title + " (" + conversation.Kind + ")"
 	reviewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), engineTitleTimeout)
 	defer cancel()
-	answer, _, err := Answer(reviewCtx, ref, llm.ChatRequest{Messages: []llm.Message{
+	request := llm.ChatRequest{Messages: []llm.Message{
 		{Role: "system", Content: system},
 		{Role: "user", Content: user},
-	}})
+	}}
+	answer, _, err := Answer(reviewCtx, ref, request)
+	if err != nil {
+		// the model assigned to decide did not answer — an endpoint that does not serve chat, a
+		// gateway that is down — and the session's own model decides instead, which is what an
+		// instance that assigned no decision model would have done
+		if fallback, fallbackErr := ModelRoleRef(ctx, ModelRoleForKind(conversation.Kind)); fallbackErr == nil && fallback != "" && fallback != ref {
+			log.Warn("Agent engine: the decision model of run %d did not answer (%v), so the model of the session decides", run.ID, err)
+			answer, _, err = Answer(reviewCtx, fallback, request)
+		}
+	}
 	if err != nil {
 		log.Warn("Agent engine: the review of run %d could not be read: %v", run.ID, err)
 		return false, "the review could not be read", false
@@ -1216,14 +1236,68 @@ func (e *Engine) reviewCall(ctx context.Context, conversation *agent_model.Conve
 		Reason string `json:"reason"`
 	}
 	start := strings.Index(answer, "{")
-	if start < 0 || json.Unmarshal([]byte(answer[start:strings.LastIndex(answer, "}")+1]), &verdict) != nil {
-		return false, "the review did not say whether to go on", false
+	if start >= 0 && json.Unmarshal([]byte(answer[start:strings.LastIndex(answer, "}")+1]), &verdict) == nil {
+		reason = strings.TrimSpace(verdict.Reason)
+		if reason == "" {
+			reason = "it is what the request needs"
+		}
+		return verdict.Allow, reason, true
 	}
-	reason = strings.TrimSpace(verdict.Reason)
+	// a model that answered in words instead of the object it was asked for is read for the one
+	// thing that matters; a review that says neither is not a decision, and the call is put to a
+	// reader — or, where the instance decides for itself, let through with that said of it
+	if allow, reason, ok := verdictInWords(answer); ok {
+		return allow, reason, true
+	}
+	// the answer is the only thing that says why a decision was not reached, and an operator is the
+	// one who has to act on it: the first line of it is enough to see what the model was doing
+	log.Warn("Agent engine: the review of run %d said neither yes nor no: %s", run.ID, firstLine(answer))
+	return false, "the review did not say whether to go on", false
+}
+
+// firstLine is the beginning of an answer, for a message a reader can act on.
+func firstLine(answer string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(answer), "\n")
+	if len(line) > 200 {
+		line = line[:200]
+	}
+	return line
+}
+
+// verdictInWords reads a yes or a no from what a model wrote, for the models that answer the
+// review in prose however they were asked. It reports no verdict for anything else.
+func verdictInWords(answer string) (bool, string, bool) {
+	for line := range strings.SplitSeq(strings.TrimSpace(answer), "\n") {
+		line = strings.TrimSpace(strings.TrimLeft(line, "-*# "))
+		if line == "" {
+			continue
+		}
+		lower := strings.ToLower(line)
+		word, rest, _ := strings.Cut(lower, " ")
+		word = strings.Trim(word, ".,:;!\"'")
+		switch word {
+		case "allow", "allowed", "allow:", "yes", "approve", "approved", "true", "go":
+			return true, trimVerdictReason(line, rest), true
+		case "deny", "denied", "refuse", "refused", "no", "false", "stop":
+			return false, trimVerdictReason(line, rest), true
+		}
+	}
+	return false, "", false
+}
+
+// trimVerdictReason is what the model said after its yes or no, for the transcript to quote.
+func trimVerdictReason(line, rest string) string {
+	reason := strings.TrimSpace(strings.TrimLeft(rest, "-—:.,"))
+	if reason == "" {
+		reason = strings.TrimSpace(line)
+	}
+	if len(reason) > 200 {
+		reason = reason[:200]
+	}
 	if reason == "" {
 		reason = "it is what the request needs"
 	}
-	return verdict.Allow, reason, true
+	return reason
 }
 
 // resumedCall is the call a paused run continues from, and it is read once: the approval keeps
