@@ -9,6 +9,8 @@ on:
       - "templates/agent/**"
       - "modelmigration/**"
       - "tests/e2e/agent.test.ts"
+      - "tests/e2e/agent-smoke.test.ts"
+      - "tests/e2e/utils.ts"
       - "options/locale/locale_en-US.json"
       - "web_src/**"
       - "scripts/ci-agent.sh"
@@ -58,6 +60,19 @@ jobs:
       - uses: ./.github/actions/node-setup
       - run: make playwright
       - run: ./scripts/ci-agent.sh e2e
+        env:
+          TAGS: bindata
+          FORCE_COLOR: 1
+
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/go-setup
+      - uses: ./.github/actions/node-setup
+      - run: make playwright
+      - run: ./scripts/ci-agent.sh smoke
         env:
           TAGS: bindata
           FORCE_COLOR: 1

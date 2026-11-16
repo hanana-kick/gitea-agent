@@ -4,6 +4,7 @@
 #   scripts/ci-agent.sh              # build, format, vet, test and lint what the branch touches
 #   scripts/ci-agent.sh go lint      # named stages only
 #   scripts/ci-agent.sh e2e          # the agent browser suite, which needs the e2e toolchain
+#   scripts/ci-agent.sh smoke        # one file of it: does the agent work end to end
 #   AGENT_CI_BASE=origin/main scripts/ci-agent.sh
 set -uo pipefail
 
@@ -88,6 +89,14 @@ stage_e2e() {
 	check e2e.agent bash -c "EXECUTABLE=gitea ./tools/test-e2e.sh tests/e2e/agent.test.ts --retries=1"
 }
 
+# the smoke run answers one question: does the agent work at all. It is the same browser suite,
+# one file of it, so it is run the same way
+stage_smoke() {
+	note 'smoke: does the agent work end to end'
+	check smoke.build make frontend backend
+	check smoke.agent bash -c "EXECUTABLE=gitea ./tools/test-e2e.sh tests/e2e/agent-smoke.test.ts --retries=1"
+}
+
 stages=("$@")
 if [ ${#stages[@]} -eq 0 ]; then
 	stages=(go lint)
@@ -95,7 +104,7 @@ fi
 for stage in "${stages[@]}"; do
 	case "$stage" in
 	-h | --help) usage 0 ;;
-	go | lint | e2e) ;;
+	go | lint | e2e | smoke) ;;
 	*)
 		printf 'unknown stage %s\n' "$stage" >&2
 		usage 2
