@@ -88,13 +88,13 @@ func TestAgentSessionWritesAsTheAgent(t *testing.T) {
 
 	conversation, err := CreateConversation(ctx, agent_model.ConversationKindRepository, agentUser.ID, 1, "agent session")
 	require.NoError(t, err)
-	session := engine.sessionFor(ctx, conversation)
+	session := engine.sessionFor(ctx, conversation, &agent_model.Run{UserID: 1})
 	assert.Equal(t, agentUser.ID, session.ActorID)
 
 	// a session a user opened writes as that user
 	userSession, err := CreateConversation(ctx, agent_model.ConversationKindRepository, 1, 1, "user session")
 	require.NoError(t, err)
-	assert.Zero(t, engine.sessionFor(ctx, userSession).ActorID)
+	assert.Zero(t, engine.sessionFor(ctx, userSession, &agent_model.Run{UserID: 1}).ActorID)
 }
 
 // A run whose answer never reached the thread is reported there, and one that did is not said

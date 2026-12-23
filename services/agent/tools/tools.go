@@ -74,6 +74,9 @@ type Session struct {
 	// ActorID is who writes on the surface the session works on, when that is not the user who
 	// asked: an agent session reads with the asking user's rights and writes as the agent.
 	ActorID int64
+	// AskerID is who the run answers: the tools work as the agent, but never reach further than
+	// this user may. 0 leaves the reach to the account the tools work as.
+	AskerID int64
 }
 
 // Tool is one capability the agent may call.

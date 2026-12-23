@@ -12,6 +12,7 @@ import (
 	agent_model "gitea.dev/models/agent"
 	db_list "gitea.dev/models/db"
 	issues_model "gitea.dev/models/issues"
+	perm_model "gitea.dev/models/perm"
 	access_model "gitea.dev/models/perm/access"
 	repo_model "gitea.dev/models/repo"
 	unit_model "gitea.dev/models/unit"
@@ -130,7 +131,13 @@ func (searchIssuesTool) Run(ctx context.Context, doer *user_model.User, session 
 		if err := issue.LoadRepo(ctx); err != nil {
 			continue
 		}
+		if !askerCan(ctx, session, issue.Repo, issueUnit(issue.IsPull), perm_model.AccessModeRead) {
+			continue
+		}
 		lines = append(lines, issueLine(issue))
+	}
+	if len(lines) == 0 {
+		return "No issues are visible here.", nil
 	}
 	return clip(strings.Join(lines, "\n")), nil
 }
@@ -354,7 +361,7 @@ func (readIssueTool) Run(ctx context.Context, doer *user_model.User, session Ses
 	if err != nil {
 		return "", err
 	}
-	if !perm.CanReadIssuesOrPulls(issue.IsPull) {
+	if !perm.CanReadIssuesOrPulls(issue.IsPull) || !askerCan(ctx, session, issue.Repo, issueUnit(issue.IsPull), perm_model.AccessModeRead) {
 		return "That is not visible to you.", nil
 	}
 	out := []string{issueLine(issue)}

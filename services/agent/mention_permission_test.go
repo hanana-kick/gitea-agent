@@ -10,10 +10,15 @@ import (
 	agent_model "gitea.dev/models/agent"
 	"gitea.dev/models/db"
 	issues_model "gitea.dev/models/issues"
+	"gitea.dev/models/organization"
+	perm_model "gitea.dev/models/perm"
+	access_model "gitea.dev/models/perm/access"
 	repo_model "gitea.dev/models/repo"
+	unit_model "gitea.dev/models/unit"
 	"gitea.dev/models/unittest"
 	user_model "gitea.dev/models/user"
 	"gitea.dev/modules/setting"
+	agent_tools "gitea.dev/services/agent/tools"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,30 +94,70 @@ func TestMentionWhereTheAgentHasNoAccessIsIgnored(t *testing.T) {
 	assert.Zero(t, runsOf(t, repo.ID), "the agent started a run in a repository it may not read")
 }
 
-// The tools of a run work as the agent's account, not as the account that asked: a read the
-// asker could not make themselves is made by the account the agent works as.
-func TestToolsRunWithTheAgentsRights(t *testing.T) {
+// A mention from a reader of the issues who may not read the code starts nothing: a run is told
+// what the repository's files say.
+func TestMentionFromAReaderWithoutTheCodeIsIgnored(t *testing.T) {
 	require.NoError(t, prepareTestDatabase())
+	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
+	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 3})
+	issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 6})
+	reader := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 4})
+	_, err := db.GetEngine(ctx).Where("team_id = ? AND type = ?", 2, unit_model.TypeCode).Cols("access_mode").
+		Update(&organization.TeamUnit{AccessMode: perm_model.AccessModeNone})
+	require.NoError(t, err)
+	_, err = db.GetEngine(ctx).ID(2).Cols("authorize").Update(&organization.Team{AccessMode: perm_model.AccessModeNone})
+	require.NoError(t, err)
+	require.True(t, canReadTheThread(ctx, repo, reader))
+	require.False(t, access_model.CheckRepoUnitUser(ctx, repo, reader, unit_model.TypeCode))
+
+	mentionIn(t, agentUser, reader, repo, issue)
+
+	assert.Zero(t, runsOf(t, repo.ID))
+}
+
+// A mention from a reader who may not write the code is answered, but changes nothing: the write
+// tools the admin switched on are neither offered to that run nor run for it.
+func TestMentionFromAReaderCanNotWrite(t *testing.T) {
+	ctx := context.Background()
+	model := newScriptedModel(t, "gitea_create_branch", `{"branch":"from-a-reader","from_branch":"master"}`, "that is not yours to change")
+	conversation, agentUser := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
+	require.NoError(t, agent_tools.SetMode(ctx, "gitea_create_branch", agent_tools.PermissionAllowAll, true))
+	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
+	issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 1})
+	reader := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 5})
+	canWrite, err := CanUseRepository(ctx, reader, repo)
+	require.NoError(t, err)
+	require.False(t, canWrite, "fixture changed: user5 can write repo1")
+
+	mentionIn(t, agentUser, reader, repo, issue)
+	started, err := LatestRun(ctx, conversation.ID)
+	require.NoError(t, err)
+	require.NotNil(t, started, "the mention never started a run")
+	run := waitForRunToEnd(t, conversation.ID, started.ID)
+	require.Equal(t, agent_model.RunStatusSucceeded, run.Status, run.Error)
+
+	requests := model.requestsMade()
+	require.NotEmpty(t, requests)
+	assert.NotContains(t, toolsOffered(requests[0]), "gitea_create_branch")
+	assert.Contains(t, toolRecord(t, conversation.ID, "gitea_create_branch"), "switched off")
+}
+
+// The tools of a run work as the agent's account but reach no further than the asker may.
+func TestToolsReachNoFurtherThanTheAsker(t *testing.T) {
+	require.NoError(t, prepareTestDatabase())
 	// the agent owns this private repository; the account that asks has no access to it
 	privateRepo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 2})
 	require.True(t, privateRepo.IsPrivate)
 
-	model := newScriptedModel(t, "gitea_read_issue", `{"index":1}`, "the issue is read")
+	model := newScriptedModel(t, "gitea_read_issue", `{"index":1}`, "the issue is not visible")
 	conversation, _ := startScriptedAgent(t, model, agent_model.ConversationKindRepository, privateRepo.ID)
-	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
-	setting.Agent.Username = agentUser.Name
 	asker := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 4})
 	require.False(t, canReadTheThread(context.Background(), privateRepo, asker), "fixture changed: user4 can read repo2")
 
 	run := runTurn(t, conversation, asker, "read issue 1")
 	require.Equal(t, agent_model.RunStatusSucceeded, run.Status, run.Error)
-	require.Equal(t, asker.ID, run.UserID, "the run answers for the user who asked")
-
-	record := toolRecord(t, conversation.ID, "gitea_read_issue")
-	require.NotEmpty(t, record)
-	assert.Contains(t, record, "user2/repo2")
-	assert.NotContains(t, record, "cannot read")
+	assert.Contains(t, toolRecord(t, conversation.ID, "gitea_read_issue"), "You cannot read the issues of user2/repo2")
 }
 
 // An instance that named no agent account has no rights for a run to work with, so the run

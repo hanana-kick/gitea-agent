@@ -12,6 +12,9 @@ import (
 
 	agent_model "gitea.dev/models/agent"
 	"gitea.dev/models/db"
+	perm_model "gitea.dev/models/perm"
+	repo_model "gitea.dev/models/repo"
+	unit_model "gitea.dev/models/unit"
 )
 
 // Decision is what the permission check made of one call.
@@ -67,8 +70,18 @@ func Available(ctx context.Context, session Session) ([]Tool, error) {
 }
 
 // offeredTo reports whether a tool has anything to offer this session; a tool without a
-// condition is always offered.
+// condition is always offered. A tool that writes needs an asker who may write the code of the
+// session's repository, which is the bar for opening a session there.
 func offeredTo(ctx context.Context, tool Tool, session Session) (bool, error) {
+	if Writes(tool) && session.RepoID != 0 && session.AskerID != 0 {
+		repository, err := repo_model.GetRepositoryByID(ctx, session.RepoID)
+		if err != nil {
+			return false, err
+		}
+		if !askerCan(ctx, session, repository, unit_model.TypeCode, perm_model.AccessModeWrite) {
+			return false, nil
+		}
+	}
 	conditional, ok := tool.(Conditional)
 	if !ok {
 		return true, nil
