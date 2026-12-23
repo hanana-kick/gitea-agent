@@ -28,8 +28,9 @@ const (
 	clientName = "gitea-agent"
 	// requestLimit is how long one call to a server may take.
 	requestLimit = 30 * time.Second
-	// resultLimit is how much of a server's answer is read: a tool's answer is text a model reads.
-	resultLimit = 64 * 1024
+	// resultLimit is how large one answer of a server may be. A list of many tools with their
+	// schemas is large, and what reaches the model of a tool's answer is cut separately.
+	resultLimit = 4 * 1024 * 1024
 )
 
 // ErrServer is what a server itself said went wrong, rather than the transport failing.
@@ -257,9 +258,12 @@ func (c *Client) post(ctx context.Context, body []byte) (status int, contentType
 		return 0, "", nil, "", err
 	}
 	defer response.Body.Close()
-	raw, err = io.ReadAll(io.LimitReader(response.Body, resultLimit))
+	raw, err = io.ReadAll(io.LimitReader(response.Body, resultLimit+1))
 	if err != nil {
 		return response.StatusCode, "", nil, "", err
+	}
+	if len(raw) > resultLimit {
+		return response.StatusCode, "", nil, "", fmt.Errorf("the answer of the server is larger than %d MB", resultLimit/1024/1024)
 	}
 	return response.StatusCode, response.Header.Get("Content-Type"), raw, response.Header.Get("Mcp-Session-Id"), nil
 }
@@ -271,7 +275,7 @@ func messageOf(contentType string, raw []byte, id int64) ([]byte, error) {
 		return raw, nil
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 0, 64*1024), resultLimit)
+	scanner.Buffer(make([]byte, 0, 64*1024), resultLimit+1)
 	fallback := []byte(nil)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())

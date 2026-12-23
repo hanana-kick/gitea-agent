@@ -32,6 +32,7 @@
 							<td class="tw-whitespace-nowrap">
 								{{.Name}}
 								<div class="tw-text-light tw-text-12">{{.Description}}</div>
+								{{if .Error}}<div class="tw-text-red tw-text-12 tw-whitespace-normal">{{ctx.Locale.Tr "agent.mcp_test_failed" .Error}}</div>{{end}}
 							</td>
 							<td class="gt-ellipsis tw-max-w-64">{{.URL}}</td>
 							<td class="tw-whitespace-nowrap"><code>{{.ToolPrefix}}…</code></td>

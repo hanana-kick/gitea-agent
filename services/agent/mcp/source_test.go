@@ -104,6 +104,42 @@ func TestServerToolsJoinTheAgentsTools(t *testing.T) {
 	assert.Contains(t, failed, "echo: hi")
 }
 
+// A server with many tools is read whole, and one that cannot be read says why to the administrator
+// without being asked again by every round of a run.
+func TestAServerIsReadWholeOrSaysWhy(t *testing.T) {
+	require.NoError(t, unittest.PrepareTestDatabase())
+	ctx := context.Background()
+	session := agent_tools.Session{Kind: agent_model.ConversationKindServer}
+	for _, streamed := range []bool{false, true} {
+		stub := &stubServer{t: t, streamed: streamed, padding: 200 * 1024}
+		server := stub.start()
+		defer server.Close()
+		row, err := CreateServer(ctx, ServerOptions{Name: "Large", URL: server.URL, Enabled: true})
+		require.NoError(t, err)
+
+		tools, err := Source{}.ListTools(ctx, session)
+		require.NoError(t, err)
+		assert.Len(t, tools, 2)
+		require.NoError(t, LastError(row))
+
+		Forget(row.ID)
+		stub.padding, stub.asked = resultLimit, nil
+		_, err = ServerTools(ctx, row.ID)
+		require.ErrorContains(t, err, "larger than 4 MB")
+
+		Forget(row.ID)
+		stub.down, stub.asked = true, nil
+		for range 2 {
+			tools, err = Source{}.ListTools(ctx, session)
+			require.NoError(t, err)
+			assert.Empty(t, tools)
+		}
+		assert.Len(t, stub.asked, 1, "a server that is down was asked again at once")
+		require.ErrorContains(t, LastError(row), "HTTP 502")
+		require.NoError(t, DeleteServer(ctx, row.ID))
+	}
+}
+
 // A server an administrator marks as only reading is offered without asking a reader each time.
 func TestAReadOnlyServerIsOfferedWithoutAsking(t *testing.T) {
 	require.NoError(t, unittest.PrepareTestDatabase())

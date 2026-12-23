@@ -78,10 +78,15 @@ func (searchIssuesTool) Description() string {
 func (searchIssuesTool) Scope() Scope { return ScopeUser }
 
 func (searchIssuesTool) Args() []Arg {
-	return []Arg{{
-		Name: "keyword", Optional: true,
-		Description: "Text to look for in issue titles and bodies; leave it out to list the newest issues",
-	}}
+	return []Arg{
+		{
+			Name: "keyword", Optional: true,
+			Description: "Text to look for in issue titles and bodies; leave it out to list the newest issues",
+		},
+		repositoryArg("the issues"),
+		{Name: "state", Optional: true, Description: "open, closed or all; leave it out for open ones"},
+		{Name: "kind", Optional: true, Description: "issue or pull request; leave it out for both"},
+	}
 }
 
 func (searchIssuesTool) Run(ctx context.Context, doer *user_model.User, session Session, args string) (string, error) {

@@ -4,7 +4,9 @@
 package tools
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -69,6 +71,10 @@ func TestDefinitionsDescribeArgumentsForTheModel(t *testing.T) {
 	assert.Empty(t, schema.Required)
 	assert.Equal(t, "string", schema.Properties["keyword"]["type"])
 	assert.NotEmpty(t, schema.Properties["keyword"]["description"])
+	// what narrows a search is of no use to a model that is not told about it
+	for _, name := range []string{"repository", "state", "kind"} {
+		assert.Contains(t, schema.Properties, name)
+	}
 
 	// a tool that takes nothing asks for no properties and demands nothing
 	assert.Equal(t, map[string]any{"type": "object", "properties": map[string]any{}}, defs[1].Function.Parameters)
@@ -150,6 +156,36 @@ func TestFileToolsArgueWithPathsAndRevisions(t *testing.T) {
 	required, ok := defs[0].Function.Parameters["required"].([]string)
 	require.True(t, ok)
 	assert.Equal(t, []string{"path"}, required) // the model must say what to read
+}
+
+// A range is cut out of the whole file, however far down it is, and what did not fit is said.
+func TestReadLinesReachesTheEndOfALargeFile(t *testing.T) {
+	var file strings.Builder
+	for n := range 2000 {
+		fmt.Fprintf(&file, "line %d\n", n+1)
+	}
+	for _, testCase := range []struct {
+		name              string
+		content           string
+		start, end, limit int
+		text              string
+		last, total       int
+	}{
+		{"far down", file.String(), 1500, 1501, 100, "line 1500\nline 1501\n", 1501, 2000},
+		{"past the last line", file.String(), 2000, 3000, 100, "line 2000\n", 2000, 2000},
+		{"more than fits", file.String(), 10, 20, 20, "line 10\nline 11\n", 11, 2000},
+		{"no newline at the end", "a\nb", 1, 9, 100, "a\nb\n", 2, 2},
+		{"empty", "", 1, 9, 100, "", 0, 0},
+		{"one long line", strings.Repeat("가", 5000) + "\nb", 1, 9, 7, "가가 [line truncated]\n", 1, 2},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			text, last, total, err := readLines(bufio.NewReader(strings.NewReader(testCase.content)), testCase.start, testCase.end, testCase.limit)
+			require.NoError(t, err)
+			assert.Equal(t, testCase.text, text)
+			assert.Equal(t, testCase.last, last)
+			assert.Equal(t, testCase.total, total)
+		})
+	}
 }
 
 func TestSizeTextSpeaksOfFiles(t *testing.T) {

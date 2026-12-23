@@ -286,6 +286,9 @@ func TestMentionStopsAtTheRateLimit(t *testing.T) {
 	messages, err = ListMessages(ctx, session.ID, 10)
 	require.NoError(t, err)
 	assert.NotEmpty(t, messages, "a mention was held back by runs older than a minute")
+	started, err := LatestRun(ctx, session.ID)
+	require.NoError(t, err)
+	waitForRunToEnd(t, session.ID, started.ID)
 }
 
 // A mention made while the agent works on another request of the repository is told so.

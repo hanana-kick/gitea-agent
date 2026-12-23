@@ -100,10 +100,10 @@ func (runCommandTool) run(ctx context.Context, doer *user_model.User, session Se
 	if err != nil {
 		// what a command wrote before it failed is the answer the model needs; the failure itself
 		// is said after it
-		return clip(head + "\n" + output + "\n" + err.Error()), nil
+		return head + "\n" + output + "\n" + err.Error(), nil
 	}
 	if strings.TrimSpace(output) == "" {
 		return head + "It wrote nothing and succeeded.", nil
 	}
-	return clip(head + "\n" + output), nil
+	return head + "\n" + output, nil // the sandbox already kept it to what a model reads
 }

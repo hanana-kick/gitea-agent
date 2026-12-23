@@ -4,9 +4,12 @@
 package tools
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"slices"
 	"strings"
 
@@ -210,8 +213,8 @@ type readFileTool struct{}
 func (readFileTool) Name() string { return readFileToolName }
 
 func (readFileTool) Description() string {
-	return "Read one text file of a repository, up to " + sizeText(toolOutputLimit) + " of it. A " +
-		"picture or another binary file comes back as a line saying so."
+	return "Read one text file of a repository, up to " + sizeText(toolOutputLimit) + " of it at a time: " +
+		"read the rest of a larger one by its lines. A picture or another binary file comes back as a line saying so."
 }
 
 func (readFileTool) Scope() Scope { return ScopeRepository }
@@ -266,44 +269,84 @@ func (readFileTool) read(ctx context.Context, doer *user_model.User, session Ses
 	}
 	blob := entry.Blob(found.gitRepo)
 	size := blob.Size(ctx)
-	content, err := blob.GetBlobBytes(ctx, toolOutputLimit)
+	content, err := blob.DataAsync(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !typesniffer.DetectContentType(content).IsText() {
+	defer content.Close()
+	reader := bufio.NewReader(content)
+	head, err := reader.Peek(typesniffer.SniffContentSize)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if !typesniffer.DetectContentType(head).IsText() {
 		return fmt.Sprintf("%s is not a text file (%s).", displayPath(path), sizeText(size)), nil
 	}
-	text := string(content)
-	// a line range reads a source file too large to be read whole: the lines are cut from what
-	// the cap already fetched, which is the beginning of the file
-	if params.StartLine > 0 || params.EndLine > 0 {
-		start := max(params.StartLine, 1)
-		end := params.EndLine
-		if end < start {
-			end = start + 200 - 1
-		}
-		lines := strings.Split(text, "\n")
-		total := len(lines)
-		if start > total {
-			return fmt.Sprintf("%s has %d lines; %d is past the end.", displayPath(path), total, start), nil
-		}
-		if end > total {
-			end = total
-		}
-		if end-start+1 > 400 {
-			end = start + 399
-		}
-		text = strings.Join(lines[start-1:end], "\n")
-		header := fmt.Sprintf("%s at %s, lines %d-%d of %d", displayPath(path), found.ref, start, end, total)
-		log.Trace("Agent tool gitea_read_file read lines %d-%d of %s for user %d", start, end, path, doer.ID)
-		return clip(header + "\n\n" + text), nil
+
+	start, end := max(params.StartLine, 1), params.EndLine
+	ranged := params.StartLine > 0 || params.EndLine > 0
+	if !ranged {
+		end = math.MaxInt
+	} else if end < start {
+		end = start + 200 - 1
+	}
+	text, last, total, err := readLines(reader, start, end, toolOutputLimit)
+	if err != nil {
+		return "", err
+	}
+	if ranged && start > total {
+		return fmt.Sprintf("%s has %d lines; %d is past the end.", displayPath(path), total, start), nil
 	}
 	header := fmt.Sprintf("%s at %s, %s", displayPath(path), found.ref, sizeText(size))
-	if int64(len(content)) < size {
-		header += ", showing the first " + sizeText(int64(len(content)))
+	if ranged || last < total {
+		header += fmt.Sprintf(", lines %d-%d of %d", start, last, total)
 	}
-	log.Trace("Agent tool gitea_read_file read %s of %s for user %d", path, found.repository.FullName(), doer.ID)
-	return clip(header + "\n\n" + text), nil
+	if last < min(end, total) {
+		header += fmt.Sprintf(" (the rest did not fit: go on from start_line %d)", last+1)
+	}
+	log.Trace("Agent tool gitea_read_file read lines %d-%d of %s for user %d", start, last, path, doer.ID)
+	return header + "\n\n" + text, nil
+}
+
+// readLines reads the lines from start to end that fit the limit, and counts every line there is.
+// last is the last line it read. A line too long for the limit on its own is cut, so there is
+// always something to read.
+func readLines(reader *bufio.Reader, start, end, limit int) (text string, last, total int, err error) {
+	var out, line strings.Builder
+	last = start - 1
+	full := false
+	for {
+		piece, more, err := reader.ReadLine()
+		if errors.Is(err, io.EOF) {
+			return out.String(), last, total, nil
+		}
+		if err != nil {
+			return "", 0, 0, err
+		}
+		number := total + 1
+		wanted := number >= start && number <= end && !full
+		if wanted {
+			line.Write(piece[:min(len(piece), limit+1-line.Len())])
+		}
+		if more {
+			continue
+		}
+		total = number
+		if !wanted {
+			continue
+		}
+		written := line.String()
+		line.Reset()
+		if out.Len()+len(written) > limit {
+			full = true
+			if out.Len() > 0 {
+				continue
+			}
+			written = strings.ToValidUTF8(written[:limit], "") + " [line truncated]"
+		}
+		out.WriteString(written + "\n")
+		last = number
+	}
 }
 
 // listFilesToolName is named where another tool answers with what to use instead.

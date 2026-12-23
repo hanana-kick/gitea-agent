@@ -37,9 +37,10 @@ const (
 	engineHistoryLimit = 40
 	enginePromptLimit  = 100 * 1024 // cap the transcript handed to the model
 
-	// engineToolRounds caps how often one answer may stop to call tools before it has
-	// to answer without them, so a model that keeps calling still finishes.
-	engineToolRounds = 6
+	// a run answers with what it has once its tools returned this much, or this little of its time
+	// is left: past that it would outgrow its model or be cut off without an answer
+	engineToolBudget    = 256 * 1024
+	engineAnswerReserve = 90 * time.Second
 
 	// sweepInterval is how often the engine looks for runs nothing is working on, and
 	// sweepGrace how long past its deadline a run is given before it is finished: every
@@ -740,7 +741,7 @@ func (e *Engine) nameConversation(ctx context.Context, conversation *agent_model
 	if resident {
 		historyLimit = engineSummaryHistoryLimit
 	}
-	history, err := ListMessages(ctx, conversation.ID, historyLimit)
+	history, err := listSpokenMessages(ctx, conversation.ID, historyLimit)
 	if err != nil || len(history) < 2 {
 		return
 	}
@@ -886,7 +887,7 @@ func (e *Engine) answer(ctx context.Context, conversation *agent_model.Conversat
 	if ref == "" {
 		return answerResult{}, ErrModelRoleNotSet{Role: role}
 	}
-	history, err := ListMessages(ctx, conversation.ID, engineHistoryLimit)
+	history, err := listSpokenMessages(ctx, conversation.ID, engineHistoryLimit)
 	if err != nil {
 		return answerResult{}, err
 	}
@@ -942,10 +943,17 @@ func (e *Engine) answer(ctx context.Context, conversation *agent_model.Conversat
 	messages = append(messages, resumed...)
 	defs := agent_tools.Definitions(offerings)
 	var model string // the model that answered, as the gateway reports it
-	for round := range engineToolRounds {
+	deadline, bounded := ctx.Deadline()
+	returned := 0 // bytes the tools of this run handed back
+	for _, message := range resumed {
+		returned += len(message.Content)
+	}
+	for round := range setting.Agent.MaxToolRounds + 1 {
 		// the last round goes without tools, so the model has to answer with what it read
 		askedFor := defs
-		if round == engineToolRounds-1 {
+		last := round == setting.Agent.MaxToolRounds || returned > engineToolBudget ||
+			bounded && time.Until(deadline) < engineAnswerReserve
+		if last {
 			askedFor = nil
 		}
 		if setting.Agent.PromptTrace {
@@ -992,6 +1000,10 @@ func (e *Engine) answer(ctx context.Context, conversation *agent_model.Conversat
 				Content:    content,
 				ToolCallID: call.ID,
 			})
+			returned += len(content)
+		}
+		if last {
+			break // it was offered no tools and called one all the same
 		}
 	}
 	return answerResult{}, errors.New("the agent kept calling tools without answering")
@@ -1209,7 +1221,7 @@ func (e *Engine) reviewCall(ctx context.Context, conversation *agent_model.Conve
 		log.Warn("Agent engine: run %d asked for a review with no model assigned to decide it", run.ID)
 		return false, "no model is configured to decide this", false
 	}
-	history, err := ListMessages(ctx, conversation.ID, 6)
+	history, err := listSpokenMessages(ctx, conversation.ID, 6)
 	if err != nil {
 		return false, "the session could not be read", false
 	}
