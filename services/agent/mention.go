@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	agent_model "gitea.dev/models/agent"
 	"gitea.dev/models/db"
@@ -21,6 +20,7 @@ import (
 	"gitea.dev/modules/setting"
 	"gitea.dev/modules/timeutil"
 	"gitea.dev/modules/translation"
+	agent_tools "gitea.dev/services/agent/tools"
 	issues_service "gitea.dev/services/issue"
 	notify_service "gitea.dev/services/notify"
 )
@@ -109,8 +109,8 @@ func answerCodeComment(ctx context.Context, pr *issues_model.PullRequest, commen
 	requestMention(ctx, comment.Poster, pr.Issue.Repo, pr.Issue, body, mentions)
 }
 
-// requestMention is one request made on the surface: it starts the run that answers it, tells the
-// thread the work began, and follows the run to the end.
+// requestMention is one request made on the surface: it tells the thread the work began and starts
+// the run that answers it. A request the agent does not take up is told so in the thread.
 func requestMention(ctx context.Context, doer *user_model.User, repo *repo_model.Repository, issue *issues_model.Issue, body string, mentions []*user_model.User) {
 	agent := UserOf(ctx)
 	if agent == nil || doer == nil || repo == nil || issue == nil {
@@ -144,6 +144,7 @@ func requestMention(ctx context.Context, doer *user_model.User, repo *repo_model
 	canWrite, err := CanUseRepository(ctx, doer, repo)
 	if err != nil {
 		log.Error("Agent mention: reading the permission of %s on %s failed: %v", doer.Name, repo.FullName(), err)
+		declineMention(ctx, agent, doer, repo, issue, "agent.status_not_started")
 		return
 	}
 	if err := issue.LoadRepo(ctx); err != nil {
@@ -153,58 +154,70 @@ func requestMention(ctx context.Context, doer *user_model.User, repo *repo_model
 	session, err := repositorySessionOf(ctx, agent, repo)
 	if err != nil {
 		log.Error("Agent mention: the session of %s failed: %v", repo.FullName(), err)
+		declineMention(ctx, agent, doer, repo, issue, "agent.status_not_started")
 		return
 	}
 	// one mention at a time per repository, and a handful a minute: a burst of comments must not
 	// become a burst of model calls
 	recent, err := db.GetEngine(ctx).Where("conversation_id = ?", session.ID).
-		And("created_unix > ?", timeutil.TimeStampNow()-timeutil.TimeStamp(setting.Agent.MentionsPerMinute*60)).
+		And("created_unix > ?", timeutil.TimeStampNow().Add(-60)).
 		Count(new(agent_model.Run))
 	if err != nil {
 		log.Error("Agent mention: counting the runs of %s failed: %v", repo.FullName(), err)
+		declineMention(ctx, agent, doer, repo, issue, "agent.status_not_started")
 		return
 	}
 	if recent >= int64(setting.Agent.MentionsPerMinute) {
-		log.Trace("Agent mention: %s is answering often, so this comment waits", repo.FullName())
+		log.Trace("Agent mention: %s is answering often, so this mention is declined", repo.FullName())
+		declineMention(ctx, agent, doer, repo, issue, "agent.status_rate_limited")
 		return
 	}
 	if active, err := ActiveRun(ctx, session.ID); err != nil {
 		log.Error("Agent mention: reading the active run of %s failed: %v", repo.FullName(), err)
+		declineMention(ctx, agent, doer, repo, issue, "agent.status_not_started")
 		return
 	} else if active != nil {
-		log.Trace("Agent mention: %s is already answering, so this comment waits", repo.FullName())
-		return
-	}
-	message, run, err := SubmitUserMessage(ctx, session, doer.ID, mentionRequest(repo, issue, doer, body, canWrite))
-	if err != nil {
-		log.Error("Agent mention: starting a run for %s#%d failed: %v", repo.FullName(), issue.Index, err)
+		log.Trace("Agent mention: %s is already answering, so this mention is declined", repo.FullName())
+		declineMention(ctx, agent, doer, repo, issue, "agent.status_busy")
 		return
 	}
 	// the thread is told the agent is working before it can answer, so a reader knows the work
-	// started even when the answer takes a while or never comes
+	// started even when the answer takes a while
+	run := &agent_model.Run{ConversationID: session.ID, UserID: doer.ID, ReplyRepoID: repo.ID, ReplyIssueID: issue.ID}
 	note, err := issues_service.CreateIssueComment(ctx, agent, repo, issue, statusText(doer, "agent.status_working"), nil)
 	if err != nil {
 		log.Error("Agent mention: saying that a run started on %s#%d failed: %v", repo.FullName(), issue.Index, err)
 	} else {
-		run.ReplyRepoID, run.ReplyIssueID, run.StatusCommentID = repo.ID, issue.ID, note.ID
-		if _, err := db.GetEngine(ctx).ID(run.ID).Cols("reply_repo_id", "reply_issue_id", "status_comment_id").Update(run); err != nil {
-			log.Error("Agent mention: recording the status comment of run %d failed: %v", run.ID, err)
-		}
+		run.StatusCommentID = note.ID
 	}
-	// the thread has to hear how this ended: a run that fails, or one whose answer never reached
-	// the surface, is otherwise invisible to everyone but a log. The report outlives the request
-	// that started it, which ends as soon as the comment is stored.
-	reportCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	go func() {
-		defer cancel()
-		defer func() {
-			// a report is a courtesy to the thread; it must never be the reason the instance stops
-			if recovered := recover(); recovered != nil {
-				log.Error("Agent mention: reporting run %d panicked: %v", run.ID, recovered)
-			}
-		}()
-		reportMention(reportCtx, message.ID, run.ID, repo, issue)
-	}()
+	// the run is stored with the thread it reports into, so its end is told there whichever
+	// process sees it, however long it took
+	if _, err := submitRun(ctx, session, run, mentionRequest(repo, issue, doer, body, canWrite)); err != nil {
+		log.Error("Agent mention: starting a run for %s#%d failed: %v", repo.FullName(), issue.Index, err)
+		settleThread(ctx, run, statusText(doer, "agent.status_not_started"))
+	}
+}
+
+// declineMention tells a thread that a mention is not taken up, and why. The same words are not
+// repeated within a minute: another bot that answers every comment would otherwise be answered
+// forever.
+func declineMention(ctx context.Context, agent, doer *user_model.User, repo *repo_model.Repository, issue *issues_model.Issue, key string) {
+	text := statusText(doer, key)
+	comments, err := issues_model.FindComments(ctx, &issues_model.FindCommentsOptions{
+		IssueID: issue.ID, Type: issues_model.CommentTypeComment, Since: int64(timeutil.TimeStampNow().Add(-60)),
+	})
+	if err != nil {
+		log.Error("Agent mention: reading the comments of %s#%d failed: %v", repo.FullName(), issue.Index, err)
+		return
+	}
+	if slices.ContainsFunc(comments, func(comment *issues_model.Comment) bool {
+		return comment.PosterID == agent.ID && comment.Content == text
+	}) {
+		return
+	}
+	if _, err := issues_service.CreateIssueComment(ctx, agent, repo, issue, text, nil); err != nil {
+		log.Error("Agent mention: declining a mention on %s#%d failed: %v", repo.FullName(), issue.Index, err)
+	}
 }
 
 // ErrAgentNotConfigured is returned when the instance named no account for the agent to work
@@ -243,75 +256,91 @@ func statusText(reader *user_model.User, key string) string {
 	return translation.NewLocale(lang).TrString(key)
 }
 
-// reportMention says how a mention run ended by settling the comment it opened with: the thread
-// knows what happened without a new comment for every step.
-func reportMention(ctx context.Context, requestID, runID int64, repo *repo_model.Repository, issue *issues_model.Issue) {
-	agent := UserOf(ctx)
-	if agent == nil {
+// reportEnding says in the thread a run was asked for in how the run ended.
+func reportEnding(ctx context.Context, run *agent_model.Run) {
+	if run.ReplyIssueID == 0 {
 		return
 	}
-	finished := waitForRun(ctx, runID, func(active *agent_model.Run) {
-		if active.Status == agent_model.RunStatusWaiting {
-			waitingText(ctx, active)
-			return
+	defer func() {
+		// a report must never be the reason the instance stops
+		if recovered := recover(); recovered != nil {
+			log.Error("Agent mention: reporting run %d panicked: %v", run.ID, recovered)
 		}
-		progressText(ctx, active, requestID)
-	})
-	if finished == nil {
-		log.Trace("Agent mention: run %d could not be followed", runID)
+	}()
+	settleThread(ctx, run, endingText(ctx, run))
+}
+
+// settleThread leaves the thread of a run with its last word, in the comment that said the work was
+// under way when it still stands. No text means the thread has the answer already, and that comment
+// is taken back.
+func settleThread(ctx context.Context, run *agent_model.Run, text string) {
+	agent := UserOf(ctx)
+	if agent == nil || run.ReplyIssueID == 0 {
 		return
 	}
-	note, answered := endingText(ctx, finished, mentionAnswer(ctx, finished.ConversationID, requestID))
-	comment := statusComment(ctx, finished.StatusCommentID)
-	if answered {
-		// the model answered in the thread itself: the comment that said it was working has done
-		// its job and is taken back rather than left standing
+	comment := statusComment(ctx, run.StatusCommentID)
+	if text == "" {
 		if comment != nil {
 			if err := issues_service.DeleteComment(ctx, agent, comment); err != nil {
-				log.Error("Agent mention: taking back the status comment of run %d failed: %v", runID, err)
+				log.Error("Agent mention: taking back the status comment of run %d failed: %v", run.ID, err)
 			}
 		}
 		return
 	}
-	if note == "" {
-		return
-	}
-	if comment == nil {
-		if _, err := issues_service.CreateIssueComment(ctx, agent, repo, issue, note, nil); err != nil {
-			log.Error("Agent mention: reporting on %s#%d failed: %v", repo.FullName(), issue.Index, err)
+	if comment != nil {
+		// a note of the run's progress may be written at the same moment, and the ending outlives it
+		if !noteStatus(ctx, run, text) {
+			noteStatus(ctx, run, text)
 		}
 		return
 	}
-	previous := comment.Content
-	comment.Content = note
-	if err := issues_service.UpdateComment(ctx, comment, comment.ContentVersion, agent, previous); err != nil {
-		log.Error("Agent mention: updating the status comment of run %d failed: %v", runID, err)
+	issue, err := issues_model.GetIssueByID(ctx, run.ReplyIssueID)
+	if err != nil {
+		log.Error("Agent mention: loading the thread of run %d failed: %v", run.ID, err)
 		return
 	}
-	log.Trace("Agent mention: run %d settled its status comment", runID)
+	if err := issue.LoadRepo(ctx); err != nil {
+		log.Error("Agent mention: loading the repository of run %d failed: %v", run.ID, err)
+		return
+	}
+	if _, err := issues_service.CreateIssueComment(ctx, agent, issue.Repo, issue, text, nil); err != nil {
+		log.Error("Agent mention: reporting on %s#%d failed: %v", issue.Repo.FullName(), issue.Index, err)
+	}
+}
+
+// noteStatus rewrites the status comment of a run, when it has one that says something else. It
+// reports false when the comment could not be rewritten.
+func noteStatus(ctx context.Context, run *agent_model.Run, text string) bool {
+	agent := UserOf(ctx)
+	comment := statusComment(ctx, run.StatusCommentID)
+	if agent == nil || comment == nil || comment.Content == text {
+		return true
+	}
+	previous := comment.Content
+	comment.Content = text
+	if err := issues_service.UpdateComment(ctx, comment, comment.ContentVersion, agent, previous); err != nil {
+		log.Error("Agent mention: updating the status comment of run %d failed: %v", run.ID, err)
+		return false
+	}
+	return true
 }
 
 // endingText is what the thread is left with when a run ends: the failure, the stop, or the
-// answer the model kept to itself. answered says the model already wrote in the thread.
-func endingText(ctx context.Context, run *agent_model.Run, said string) (text string, answered bool) {
-	var reader *user_model.User
-	if run.UserID != 0 {
-		if user, err := user_model.GetUserByID(ctx, run.UserID); err == nil {
-			reader = user
-		}
-	}
+// answer. It is empty when the model already wrote in the thread itself.
+func endingText(ctx context.Context, run *agent_model.Run) string {
+	reader := readerOf(ctx, run)
 	switch run.Status {
-	case agent_model.RunStatusFailed:
-		return statusText(reader, "agent.status_failed") + ": " + strings.TrimSpace(run.Error), false
 	case agent_model.RunStatusCanceled:
-		return statusText(reader, "agent.status_stopped"), false
+		return statusText(reader, "agent.status_stopped")
 	case agent_model.RunStatusSucceeded:
-		if said != "" {
-			return "", true
+		if answeredInThread(ctx, run) {
+			return ""
 		}
-		return answeredText(ctx, run), false
+		if answer := answeredText(ctx, run); answer != "" {
+			return answer
+		}
 	}
-	return "", false
+	return strings.TrimSuffix(statusText(reader, "agent.status_failed")+": "+strings.TrimSpace(run.Error), ": ")
 }
 
 // answeredText is the last thing the model said, for a run whose answer never reached the thread.
@@ -328,106 +357,23 @@ func answeredText(ctx context.Context, run *agent_model.Run) string {
 	return ""
 }
 
-// waitingText says in the thread that the run waits for its reader, and where to answer it. The
-// comment is written once per waiting call, so a reader who comes back later still finds it.
-func waitingText(ctx context.Context, run *agent_model.Run) {
+// noteWaiting says in the thread that the run waits for its reader, and where to answer it.
+func noteWaiting(ctx context.Context, run *agent_model.Run, waiting *agent_model.ToolApproval) {
 	if run.StatusCommentID == 0 {
 		return
 	}
-	// the call that waits now, which is the newest one of this run: a run can wait more than
-	// once, and the note has to name the call whose answer is still open
-	var waiting *agent_model.ToolApproval
-	pending, err := PendingApprovals(ctx, run.ConversationID)
-	if err == nil {
-		for _, approval := range pending {
-			if approval.RunID == run.ID {
-				waiting = approval
-			}
-		}
-	}
-	if waiting == nil || !markWaitingNote(run.ID, waiting.ID) {
-		return
-	}
-	agent := UserOf(ctx)
-	comment := statusComment(ctx, run.StatusCommentID)
-	if agent == nil || comment == nil {
-		return
-	}
 	reader := readerOf(ctx, run)
-	note := fmt.Sprintf("%s: %s — [%s](%s/-/agent/approvals/%d)",
-		statusText(reader, "agent.status_waiting"), waiting.Tool, statusText(reader, "agent.status_waiting_link"), setting.AppSubURL, waiting.ID)
-	previous := comment.Content
-	comment.Content = note
-	if err := issues_service.UpdateComment(ctx, comment, comment.ContentVersion, agent, previous); err != nil {
-		log.Error("Agent mention: saying what run %d waits for failed: %v", run.ID, err)
-	}
+	noteStatus(ctx, run, fmt.Sprintf("%s: %s — [%s](%s/-/agent/approvals/%d)",
+		statusText(reader, "agent.status_waiting"), waiting.Tool, statusText(reader, "agent.status_waiting_link"), setting.AppSubURL, waiting.ID))
 }
 
-// progressText says in the thread what the run is reading with, once per tool: a reader can tell
-// work from a stall without a comment for every call.
-func progressText(ctx context.Context, run *agent_model.Run, requestID int64) {
-	if run.StatusCommentID == 0 {
+// noteProgress says in the thread which tool the run uses now: a reader can tell work from a stall
+// without a comment for every call.
+func noteProgress(ctx context.Context, run *agent_model.Run, tool string) {
+	if run.StatusCommentID == 0 || tool == "" {
 		return
 	}
-	tool := lastToolOf(ctx, run.ConversationID, requestID)
-	if tool == "" || !markProgress(run.ID, tool) {
-		return
-	}
-	agent := UserOf(ctx)
-	comment := statusComment(ctx, run.StatusCommentID)
-	if agent == nil || comment == nil {
-		return
-	}
-	reader := readerOf(ctx, run)
-	previous := comment.Content
-	comment.Content = fmt.Sprintf(statusText(reader, "agent.status_working_on"), tool)
-	if err := issues_service.UpdateComment(ctx, comment, comment.ContentVersion, agent, previous); err != nil {
-		log.Error("Agent mention: saying what run %d reads with failed: %v", run.ID, err)
-	}
-}
-
-// lastToolOf is the tool the transcript shows the run used last, after the request.
-func lastToolOf(ctx context.Context, conversationID, requestID int64) string {
-	messages, err := ListMessages(ctx, conversationID, 30)
-	if err != nil {
-		return ""
-	}
-	seen := false
-	for _, message := range messages {
-		if message.ID == requestID {
-			seen = true
-			continue
-		}
-		if !seen || message.Role != agent_model.MessageRoleTool {
-			continue
-		}
-		name, _, _ := strings.Cut(message.Content, " ")
-		return strings.TrimSpace(name)
-	}
-	return ""
-}
-
-// markProgress reports whether a run just started reading with a different tool.
-func markProgress(runID int64, tool string) bool {
-	engine.mu.Lock()
-	defer engine.mu.Unlock()
-	if engine.progress[runID] == tool {
-		return false
-	}
-	engine.progress[runID] = tool
-	return true
-}
-
-// markWaitingNote reports whether the waiting note of a run still has to be written: it is
-// written once per call that waits, and a call is named by its approval, however often the poll looks at the run.
-func markWaitingNote(runID, approvalID int64) bool {
-	engine.mu.Lock()
-	defer engine.mu.Unlock()
-	if engine.waited[runID] == approvalID {
-		return false
-	}
-	engine.waited[runID] = approvalID
-	return true
+	noteStatus(ctx, run, fmt.Sprintf(statusText(readerOf(ctx, run), "agent.status_working_on"), tool))
 }
 
 // statusComment is the comment a run says how it is going in, when it still stands.
@@ -442,51 +388,27 @@ func statusComment(ctx context.Context, id int64) *issues_model.Comment {
 	return comment
 }
 
-// waitForRun waits until the run is no longer active, telling a run that is already over from
-// one this process no longer knows. A run that waits for its reader is handed to onWaiting, so
-// the thread can say what it waits for; the reader may come back hours later.
-func waitForRun(ctx context.Context, runID int64, onActive func(*agent_model.Run)) *agent_model.Run {
-	for {
-		run := &agent_model.Run{}
-		has, err := db.GetEngine(ctx).ID(runID).Get(run)
-		if err != nil || !has {
-			return nil
-		}
-		if agent_model.IsRunActive(run.Status) && onActive != nil {
-			onActive(run)
-		}
-		if !agent_model.IsRunActive(run.Status) {
-			return run
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(time.Second):
-		}
+// answeredInThread reports whether the model itself commented in the thread its run answers. Only a
+// comment that was written counts: a call that was refused or failed told the thread nothing.
+func answeredInThread(ctx context.Context, run *agent_model.Run) bool {
+	issue, err := issues_model.GetIssueByID(ctx, run.ReplyIssueID)
+	if err != nil || issue.LoadRepo(ctx) != nil {
+		return false
 	}
-}
-
-// mentionAnswer is what the model wrote in the thread itself, when it did: the comment it made
-// after the request, if any.
-func mentionAnswer(ctx context.Context, conversationID, requestID int64) string {
-	messages, err := ListMessages(ctx, conversationID, 60)
+	messages, err := ListMessages(ctx, run.ConversationID, 60)
 	if err != nil {
-		return ""
+		return false
 	}
-	seen := false
-	for _, message := range messages {
-		if message.ID == requestID {
-			seen = true
-			continue
+	written := "\n" + agent_tools.CommentedOn(issue.Repo.FullName(), issue.Index) + " "
+	for _, message := range slices.Backward(messages) {
+		if message.Role == agent_model.MessageRoleUser {
+			return false // what came before answered an earlier request
 		}
-		if !seen {
-			continue
-		}
-		if message.Role == agent_model.MessageRoleTool && strings.HasPrefix(message.Content, "gitea_comment_issue") {
-			return message.Content
+		if message.Role == agent_model.MessageRoleTool && strings.Contains(message.Content, written) {
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
 // mentionRequest is what the run is told: where the mention came from, and where the answer
@@ -495,12 +417,10 @@ func mentionRequest(repo *repo_model.Repository, issue *issues_model.Issue, doer
 	builder := strings.Builder{}
 	fmt.Fprintf(&builder, "[mention] @%s was named by @%s in a comment on %s #%d, %q.\n",
 		setting.Agent.Username, doer.Name, repo.FullName(), issue.Index, issue.Title)
-	if canWrite {
-		fmt.Fprintf(&builder, "Answer in that thread with gitea_comment_issue (repository %s, index %d) once you have something to say; ", repo.FullName(), issue.Index)
-	} else {
-		fmt.Fprintf(&builder, "@%s may not change this repository, so nothing can be changed for them. Answer in words: your answer is posted in that thread; ", doer.Name)
+	if !canWrite {
+		fmt.Fprintf(&builder, "@%s may not change this repository, so nothing can be changed for them. ", doer.Name)
 	}
-	builder.WriteString("gitea_read_issue and gitea_read_pull_request read what it is about.\n")
+	builder.WriteString("Answer in words: your answer is posted in that thread, so it needs no tool; gitea_read_issue and gitea_read_pull_request read what it is about.\n")
 	builder.WriteString(strings.TrimSpace(body))
 	return builder.String()
 }
@@ -518,26 +438,6 @@ func repositorySessionOf(ctx context.Context, owner *user_model.User, repo *repo
 		}
 	}
 	return CreateConversation(ctx, agent_model.ConversationKindRepository, owner.ID, repo.ID, repo.FullName())
-}
-
-// settleInterruptedRun leaves the failure in the thread a dead run opened with a status comment.
-func settleInterruptedRun(ctx context.Context, run *agent_model.Run) {
-	if run.StatusCommentID == 0 {
-		return
-	}
-	agent := UserOf(ctx)
-	if agent == nil {
-		return
-	}
-	comment, err := issues_model.GetCommentByID(ctx, run.StatusCommentID)
-	if err != nil {
-		return
-	}
-	previous := comment.Content
-	comment.Content = statusText(readerOf(ctx, run), "agent.status_interrupted")
-	if err := issues_service.UpdateComment(ctx, comment, comment.ContentVersion, agent, previous); err != nil {
-		log.Error("Agent engine: settling the status comment of run %d failed: %v", run.ID, err)
-	}
 }
 
 // InitMentions makes the agent answer the comments that name it. It is called once, at start

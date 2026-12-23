@@ -160,8 +160,6 @@ type Engine struct {
 	cancels   map[int64]context.CancelFunc // conversation ID -> cancel of the active run
 	locks     map[int64]*sync.Mutex        // serializes the runs of one conversation
 	approvals map[int64]chan bool          // approval ID -> the waiting run
-	waited    map[int64]int64              // run -> the approval its waiting note names
-	progress  map[int64]string             // the tool a run last said it was reading with
 }
 
 var engine = &Engine{
@@ -170,8 +168,6 @@ var engine = &Engine{
 	cancels:   make(map[int64]context.CancelFunc),
 	locks:     make(map[int64]*sync.Mutex),
 	approvals: make(map[int64]chan bool),
-	waited:    make(map[int64]int64),
-	progress:  make(map[int64]string),
 }
 
 // InitEngine recovers the runs a restart interrupted and starts the workers.
@@ -214,7 +210,7 @@ func recoverRuns(ctx context.Context) error {
 	}
 	// a thread that was told the agent is working hears how it ended, or it waits forever
 	for _, run := range interrupted {
-		settleInterruptedRun(ctx, run)
+		settleThread(ctx, run, statusText(readerOf(ctx, run), "agent.status_interrupted"))
 	}
 
 	// a run that waited for its reader cannot be resumed by the call it waited on, which this
@@ -227,9 +223,7 @@ func recoverRuns(ctx context.Context) error {
 		if err := expireApprovalsOf(ctx, run.ID); err != nil {
 			return err
 		}
-		e := engine
-		e.finishRun(ctx, run, agent_model.RunStatusFailed, "the run waited for an approval the restart closed")
-		settleInterruptedRun(ctx, run)
+		engine.finishRun(ctx, run, agent_model.RunStatusFailed, "the run waited for an approval the restart closed")
 	}
 
 	// any other call that waited for its reader belongs to a run that died: nobody can answer it
@@ -259,7 +253,17 @@ func recoverRuns(ctx context.Context) error {
 // The message and its run are stored together: a message with no run would be a request
 // nothing ever answers, and a run with no message would answer something that is not there.
 func SubmitUserMessage(ctx context.Context, conversation *agent_model.Conversation, userID int64, content string) (*agent_model.Message, *agent_model.Run, error) {
-	run := &agent_model.Run{ConversationID: conversation.ID, UserID: userID, Status: agent_model.RunStatusQueued}
+	run := &agent_model.Run{ConversationID: conversation.ID, UserID: userID}
+	message, err := submitRun(ctx, conversation, run, content)
+	if err != nil {
+		return nil, nil, err
+	}
+	return message, run, nil
+}
+
+// submitRun stores a user message with the run that answers it, and hands the run to a worker.
+func submitRun(ctx context.Context, conversation *agent_model.Conversation, run *agent_model.Run, content string) (*agent_model.Message, error) {
+	run.Status = agent_model.RunStatusQueued
 	message := &agent_model.Message{}
 	err := db.WithTx(ctx, func(ctx context.Context) error {
 		appended, err := AppendMessage(ctx, conversation.ID, agent_model.MessageRoleUser, content, "")
@@ -270,11 +274,11 @@ func SubmitUserMessage(ctx context.Context, conversation *agent_model.Conversati
 		return db.Insert(ctx, run)
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	engine.broker.publish(conversation.ID, 0, Event{Name: EventMessage, Data: message.ID})
 	engine.startQueuedRun(conversation, run)
-	return message, run, nil
+	return message, nil
 }
 
 // StartRun queues a new run for a conversation. It is used when a message only needs an
@@ -383,6 +387,7 @@ func CancelRun(conversationID int64) error {
 		return err
 	}
 	engine.publishRun(run.ConversationID, run)
+	reportEnding(ctx, run)
 	return nil
 }
 
@@ -670,6 +675,8 @@ func (e *Engine) execute(runID int64) {
 	}
 	run.Status = agent_model.RunStatusRunning
 	e.publishRun(conversation.ID, run)
+	// a run that comes back from waiting no longer waits
+	noteStatus(ctx, run, statusText(readerOf(ctx, run), "agent.status_working"))
 
 	result, err := e.answer(runCtx, conversation, run)
 	if errors.Is(err, errApprovalWaiting) {
@@ -1010,6 +1017,7 @@ func (e *Engine) callTool(ctx context.Context, conversation *agent_model.Convers
 	if strings.TrimSpace(call.Function.Arguments) == "" {
 		call.Function.Arguments = "{}"
 	}
+	noteProgress(ctx, run, call.Function.Name)
 	session := e.sessionFor(ctx, conversation, run)
 	tool, decision, err := agent_tools.Check(ctx, session, call.Function.Name)
 	switch {
@@ -1432,6 +1440,7 @@ func (e *Engine) awaitApproval(ctx context.Context, conversation *agent_model.Co
 	}
 	run.Status = agent_model.RunStatusWaiting
 	e.publishRun(conversation.ID, run)
+	noteWaiting(ctx, run, approval)
 	return errApprovalWaiting
 }
 
@@ -1661,12 +1670,8 @@ func (e *Engine) finishRun(ctx context.Context, run *agent_model.Run, status, re
 	if err := expireApprovalsOf(ctx, run.ID); err != nil {
 		log.Error("Agent engine: unable to close the calls of run %d: %v", run.ID, err)
 	}
-	// what the run said in its thread is history, so the notes it took are its own
-	e.mu.Lock()
-	delete(e.waited, run.ID)
-	delete(e.progress, run.ID)
-	e.mu.Unlock()
 	e.publishRun(run.ConversationID, run)
+	reportEnding(ctx, run)
 }
 
 func (e *Engine) publishRun(conversationID int64, run *agent_model.Run) {

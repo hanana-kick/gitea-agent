@@ -296,5 +296,10 @@ func (commentPullRequestTool) comment(ctx context.Context, doer *user_model.User
 		return "", err
 	}
 	log.Trace("Agent tool gitea_comment_issue commented on %s#%d for user %d", repository.FullName(), issue.Index, doer.ID)
-	return fmt.Sprintf("Commented on %s #%d (comment %d).", repository.FullName(), issue.Index, comment.ID), nil
+	return fmt.Sprintf("%s (comment %d).", CommentedOn(repository.FullName(), issue.Index), comment.ID), nil
+}
+
+// CommentedOn is how the result of a comment that was really written begins.
+func CommentedOn(repository string, index int64) string {
+	return fmt.Sprintf("Commented on %s #%d", repository, index)
 }

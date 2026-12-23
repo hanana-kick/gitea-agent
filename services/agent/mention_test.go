@@ -14,6 +14,7 @@ import (
 	"gitea.dev/models/unittest"
 	user_model "gitea.dev/models/user"
 	"gitea.dev/modules/setting"
+	"gitea.dev/modules/timeutil"
 	issues_service "gitea.dev/services/issue"
 	notify_service "gitea.dev/services/notify"
 
@@ -97,114 +98,112 @@ func TestAgentSessionWritesAsTheAgent(t *testing.T) {
 	assert.Zero(t, engine.sessionFor(ctx, userSession, &agent_model.Run{UserID: 1}).ActorID)
 }
 
-// A run whose answer never reached the thread is reported there, and one that did is not said
-// again: the surface hears how the work ended, once.
-func TestMentionReportsWhatTheThreadDidNotHear(t *testing.T) {
-	require.NoError(t, prepareTestDatabase())
-	ctx := context.Background()
-	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
-	issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 1})
-
-	conversation, err := CreateConversation(ctx, agent_model.ConversationKindRepository, 2, repo.ID, "agent session")
-	require.NoError(t, err)
-
-	// a run that already succeeded, and a request whose answer the model never posted
-	run := &agent_model.Run{ConversationID: conversation.ID, UserID: 1, Status: agent_model.RunStatusSucceeded}
-	require.NoError(t, db.Insert(ctx, run))
-	request, err := AppendMessage(ctx, conversation.ID, agent_model.MessageRoleUser, "[mention] …", "")
-	require.NoError(t, err)
-
-	agent := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
-	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
-	setting.Agent.Username = agent.Name
-
-	// the answer is in the thread already: nothing more is said
-	before, err := issues_model.CountComments(ctx, &issues_model.FindCommentsOptions{IssueID: issue.ID})
-	require.NoError(t, err)
-	reportMention(ctx, request.ID, run.ID, repo, issue)
-	after, err := issues_model.CountComments(ctx, &issues_model.FindCommentsOptions{IssueID: issue.ID})
-	require.NoError(t, err)
-	assert.Equal(t, before, after, "a run that answered in the thread says nothing more")
-
-	// a failed run is said out loud
-	failed := &agent_model.Run{ConversationID: conversation.ID, UserID: 1, Status: agent_model.RunStatusFailed, Error: "the model did not answer in time"}
-	require.NoError(t, db.Insert(ctx, failed))
-	reportMention(ctx, request.ID, failed.ID, repo, issue)
-	comments, err := issues_model.FindComments(ctx, &issues_model.FindCommentsOptions{IssueID: issue.ID})
-	require.NoError(t, err)
-	require.Greater(t, int64(len(comments)), before)
-	assert.Contains(t, comments[len(comments)-1].Content, "the model did not answer in time")
-	assert.Equal(t, agent.ID, comments[len(comments)-1].PosterID)
-}
-
-// The comment that said the agent was working is the one that says how it ended: a thread keeps
-// one line per run, not a comment for every step.
-func TestStatusCommentIsSettledInPlace(t *testing.T) {
+// startedMention is a run a mention started, resting in the middle of its work.
+func startedMention(t *testing.T) (*agent_model.Run, *user_model.User, *issues_model.Issue) {
+	t.Helper()
 	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
-	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
+	previous := setting.Agent.Username
 	setting.Agent.Username = agentUser.Name
-
-	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
-	issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 1})
-
-	note, err := issues_service.CreateIssueComment(ctx, agentUser, repo, issue, statusText(nil, "agent.status_working"), nil)
-	require.NoError(t, err)
-
-	run := &agent_model.Run{
-		ConversationID: 1, UserID: 1, Status: agent_model.RunStatusFailed,
-		Error: "the model did not answer in time", StatusCommentID: note.ID, ReplyRepoID: repo.ID, ReplyIssueID: issue.ID,
-	}
-	require.NoError(t, db.Insert(ctx, run))
-	request, err := AppendMessage(ctx, 1, agent_model.MessageRoleUser, "[mention] …", "")
-	require.NoError(t, err)
-
-	reportMention(ctx, request.ID, run.ID, repo, issue)
-
-	settled, err := issues_model.GetCommentByID(ctx, note.ID)
-	require.NoError(t, err)
-	assert.NotEqual(t, statusText(nil, "agent.status_working"), settled.Content)
-	assert.Contains(t, settled.Content, "the model did not answer in time")
-
-	// a run the server lost mid-flight settles the same way
-	dead := &agent_model.Run{
-		ConversationID: 1, UserID: 1, Status: agent_model.RunStatusFailed,
-		Error: "interrupted by a server restart", StatusCommentID: note.ID,
-	}
-	settleInterruptedRun(ctx, dead)
-	settled, err = issues_model.GetCommentByID(ctx, note.ID)
-	require.NoError(t, err)
-	assert.NotEqual(t, statusText(nil, "agent.status_working"), settled.Content)
-}
-
-// A run whose answer the model wrote itself leaves no working note behind: one line per run, and
-// the answer is the line.
-func TestStatusCommentIsTakenBackWhenTheModelAnswered(t *testing.T) {
-	require.NoError(t, prepareTestDatabase())
-	ctx := context.Background()
-	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
-	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
-	setting.Agent.Username = agentUser.Name
+	t.Cleanup(func() { setting.Agent.Username = previous })
 
 	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
 	issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 1})
 	note, err := issues_service.CreateIssueComment(ctx, agentUser, repo, issue, statusText(nil, "agent.status_working"), nil)
 	require.NoError(t, err)
-
 	conversation, err := CreateConversation(ctx, agent_model.ConversationKindRepository, agentUser.ID, repo.ID, "agent session")
 	require.NoError(t, err)
-	run := &agent_model.Run{ConversationID: conversation.ID, UserID: 1, Status: agent_model.RunStatusSucceeded, StatusCommentID: note.ID}
+	_, err = AppendMessage(ctx, conversation.ID, agent_model.MessageRoleUser, "[mention] …", "")
+	require.NoError(t, err)
+	run := &agent_model.Run{
+		ConversationID: conversation.ID, UserID: 1, Status: agent_model.RunStatusWaiting,
+		StatusCommentID: note.ID, ReplyRepoID: repo.ID, ReplyIssueID: issue.ID,
+	}
 	require.NoError(t, db.Insert(ctx, run))
-	request, err := AppendMessage(ctx, conversation.ID, agent_model.MessageRoleUser, "[mention] …", "")
-	require.NoError(t, err)
-	_, err = AppendMessage(ctx, conversation.ID, agent_model.MessageRoleTool, "gitea_comment_issue {\"index\":1} | Commented on #1.", "")
-	require.NoError(t, err)
+	return run, agentUser, issue
+}
 
-	reportMention(ctx, request.ID, run.ID, repo, issue)
+// The comment that said the agent was working is the one that says how it ended, whoever ends the
+// run: a thread keeps one line per run, not a comment for every step.
+func TestStatusCommentIsSettledInPlace(t *testing.T) {
+	ctx := context.Background()
+	for _, testCase := range []struct {
+		name string
+		end  func(run *agent_model.Run)
+		says string
+	}{
+		{"failed", func(run *agent_model.Run) {
+			engine.finishRun(ctx, run, agent_model.RunStatusFailed, "the model did not answer in time")
+		}, "the model did not answer in time"},
+		{"stopped", func(run *agent_model.Run) {
+			require.NoError(t, CancelRun(run.ConversationID))
+		}, statusText(nil, "agent.status_stopped")},
+		{"succeeded without a word", func(run *agent_model.Run) {
+			engine.finishRun(ctx, run, agent_model.RunStatusSucceeded, "")
+		}, statusText(nil, "agent.status_failed")},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			run, _, _ := startedMention(t)
+			testCase.end(run)
+			settled, err := issues_model.GetCommentByID(ctx, run.StatusCommentID)
+			require.NoError(t, err)
+			assert.Contains(t, settled.Content, testCase.says)
+		})
+	}
 
-	_, err = issues_model.GetCommentByID(ctx, note.ID)
-	require.Error(t, err, "the working note is taken back once the answer is in the thread")
+	// a reader may have deleted the comment meanwhile: the ending is said in a new one
+	run, agentUser, issue := startedMention(t)
+	comment, err := issues_model.GetCommentByID(ctx, run.StatusCommentID)
+	require.NoError(t, err)
+	require.NoError(t, issues_service.DeleteComment(ctx, agentUser, comment))
+	engine.finishRun(ctx, run, agent_model.RunStatusFailed, "the model did not answer in time")
+	last := lastCommentOf(t, issue.ID)
+	assert.Contains(t, last.Content, "the model did not answer in time")
+	assert.Equal(t, agentUser.ID, last.PosterID)
+}
+
+func lastCommentOf(t *testing.T, issueID int64) *issues_model.Comment {
+	t.Helper()
+	comments, err := issues_model.FindComments(context.Background(), &issues_model.FindCommentsOptions{IssueID: issueID, Type: issues_model.CommentTypeComment})
+	require.NoError(t, err)
+	require.NotEmpty(t, comments)
+	return comments[len(comments)-1]
+}
+
+// Only a comment the model really wrote in the thread takes the place of its answer.
+func TestMentionAnswerReachesTheThread(t *testing.T) {
+	ctx := context.Background()
+	call := `gitea_comment_issue {"index":1,"body":"hello"}` + "\n"
+	for _, testCase := range []struct {
+		name     string
+		record   string
+		answered bool
+	}{
+		{"commented", call + "Commented on user2/repo1 #1 (comment 9).", true},
+		{"commented after a review", call + "(the run reviewed this call and allowed it: fine)\nCommented on user2/repo1 #1 (comment 9).", true},
+		{"switched off", call + "That tool is switched off for this session.", false},
+		{"failed", call + "The tool could not run: no", false},
+		{"commented elsewhere", call + "Commented on user2/repo1 #11 (comment 9).", false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			run, _, _ := startedMention(t)
+			_, err := AppendMessage(ctx, run.ConversationID, agent_model.MessageRoleTool, testCase.record, "")
+			require.NoError(t, err)
+			_, err = AppendMessage(ctx, run.ConversationID, agent_model.MessageRoleAssistant, "this is the answer", "")
+			require.NoError(t, err)
+
+			engine.finishRun(ctx, run, agent_model.RunStatusSucceeded, "")
+
+			comment, err := issues_model.GetCommentByID(ctx, run.StatusCommentID)
+			if testCase.answered {
+				require.True(t, issues_model.IsErrCommentNotExist(err), "the working note is taken back once the answer is in the thread")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "this is the answer", comment.Content)
+		})
+	}
 }
 
 // A run that waited for an approval when the server restarted cannot be resumed: it ends, and
@@ -221,7 +220,7 @@ func TestWaitingRunDoesNotOutliveARestart(t *testing.T) {
 	note, err := issues_service.CreateIssueComment(ctx, agentUser, repo, issue, statusText(nil, "agent.status_working"), nil)
 	require.NoError(t, err)
 
-	run := &agent_model.Run{ConversationID: 1, UserID: 1, Status: agent_model.RunStatusWaiting, StatusCommentID: note.ID}
+	run := &agent_model.Run{ConversationID: 1, UserID: 1, Status: agent_model.RunStatusWaiting, StatusCommentID: note.ID, ReplyRepoID: repo.ID, ReplyIssueID: issue.ID}
 	require.NoError(t, db.Insert(ctx, run))
 	approval := &agent_model.ToolApproval{ConversationID: 1, RunID: run.ID, Tool: "gitea_commit_files", Arguments: "{}", Status: agent_model.ToolApprovalPending}
 	require.NoError(t, db.Insert(ctx, approval))
@@ -246,7 +245,8 @@ func TestWaitingRunDoesNotOutliveARestart(t *testing.T) {
 	assert.NotEqual(t, statusText(nil, "agent.status_working"), settled.Content)
 }
 
-// A busy thread cannot turn a burst of comments into a burst of model calls.
+// A busy thread cannot turn a burst of comments into a burst of model calls, and a mention that is
+// not taken up is told so.
 func TestMentionStopsAtTheRateLimit(t *testing.T) {
 	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
@@ -265,12 +265,42 @@ func TestMentionStopsAtTheRateLimit(t *testing.T) {
 		require.NoError(t, db.Insert(ctx, &agent_model.Run{ConversationID: session.ID, UserID: mentioner.ID, Status: agent_model.RunStatusSucceeded}))
 	}
 
-	comment := &issues_model.Comment{ID: 1, IssueID: issue.ID, Content: "@" + agentUser.Name + " 또 하나"}
-	notify_service.CreateIssueComment(ctx, mentioner, repo, issue, comment, []*user_model.User{agentUser})
-
+	mention := func() {
+		comment := &issues_model.Comment{ID: 1, IssueID: issue.ID, Content: "@" + agentUser.Name + " 또 하나"}
+		notify_service.CreateIssueComment(ctx, mentioner, repo, issue, comment, []*user_model.User{agentUser})
+	}
+	mention()
 	messages, err := ListMessages(ctx, session.ID, 10)
 	require.NoError(t, err)
 	assert.Empty(t, messages, "the thread is too busy to reach the agent again this minute")
+	declined := lastCommentOf(t, issue.ID)
+	assert.Equal(t, statusText(mentioner, "agent.status_rate_limited"), declined.Content)
+	mention()
+	assert.Equal(t, declined.ID, lastCommentOf(t, issue.ID).ID, "the thread was told the same thing twice")
+
+	// the limit is per minute: what was asked before that no longer counts
+	_, err = db.GetEngine(ctx).Where("conversation_id = ?", session.ID).NoAutoTime().Cols("created_unix").
+		Update(&agent_model.Run{CreatedUnix: timeutil.TimeStampNow().Add(-61)})
+	require.NoError(t, err)
+	mention()
+	messages, err = ListMessages(ctx, session.ID, 10)
+	require.NoError(t, err)
+	assert.NotEmpty(t, messages, "a mention was held back by runs older than a minute")
+}
+
+// A mention made while the agent works on another request of the repository is told so.
+func TestMentionIsDeclinedWhileTheAgentIsBusy(t *testing.T) {
+	run, agentUser, issue := startedMention(t)
+	ctx := context.Background()
+	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
+	mentioner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 1})
+
+	requestMention(ctx, mentioner, repo, issue, "@"+agentUser.Name+" and this?", []*user_model.User{agentUser})
+
+	assert.Equal(t, statusText(mentioner, "agent.status_busy"), lastCommentOf(t, issue.ID).Content)
+	latest, err := LatestRun(ctx, run.ConversationID)
+	require.NoError(t, err)
+	assert.Equal(t, run.ID, latest.ID, "a second run was started")
 }
 
 // A review body that names the agent is a request like a comment, and is answered the same way.
