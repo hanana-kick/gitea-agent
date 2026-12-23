@@ -3,6 +3,7 @@
 // to the live event stream the server pushes.
 import {GET, POST} from '../modules/fetch.ts';
 import {errorMessage} from '../modules/errors.ts';
+import {html} from '../utils/html.ts';
 import {toggleElem} from '../utils/dom.ts';
 import {followAgentLive, markSessionBusy, queuePlaceText, runIsBusy} from '../modules/agent-live.ts';
 import {StreamedAnswer} from '../modules/agent-markdown.ts';
@@ -207,7 +208,7 @@ export function initAgentChat() {
   function buildStatus(): HTMLElement {
     const statusEl = document.createElement('div');
     statusEl.className = 'agent-chat-pending-status';
-    statusEl.innerHTML = `<span class="agent-chat-reasoning-dots"><i></i><i></i><i></i></span><span class="agent-chat-pending-label"></span>`;
+    statusEl.innerHTML = html`<span class="agent-chat-reasoning-dots"><i></i><i></i><i></i></span><span class="agent-chat-pending-label"></span>`;
     return statusEl;
   }
 

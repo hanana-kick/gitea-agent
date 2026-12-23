@@ -313,12 +313,13 @@ test.describe.serial('agent', () => {
   test('the runs page lists the run of that session', async ({page}) => {
     await login(page);
     await page.goto('/-/admin/agent/skills');
-    await expect(page.locator('button.show-modal[data-modal="#agent-skill-modal"]')).toBeVisible();
+    await page.locator('button.show-modal[data-modal="#agent-skill-modal"]').first().click();
+    await expect(page.locator('#agent-skill-modal')).toBeVisible();
 
     // the roles page offers the tiers an instance pays for, the ways to split the roles, and one
     // control per role: what decides is set by the same control a reader picks it in
     await page.goto('/-/admin/agent/roles');
-    // the selects are the native fields Fomantic replaces, so they are present rather than visible
+    // the selects are the native fields a dropdown replaces, so they are present rather than visible
     await expect(page.locator('select[name="cheap"]')).toHaveCount(1);
     await expect(page.locator('select[name="strong"]')).toHaveCount(1);
     await expect(page.locator('button[name="preset"][value="balanced"]')).toBeVisible();

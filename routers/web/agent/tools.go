@@ -40,7 +40,7 @@ func Tools(ctx *context.Context) {
 	for _, tool := range list {
 		mode, enabled, err := agent_tools.ModeOf(ctx, tool.Name())
 		if err != nil {
-			ctx.ServerError("ModeOf", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		rows = append(rows, ToolRow{
@@ -76,7 +76,7 @@ func ToolsPost(ctx *context.Context) {
 		// an unchecked box submits nothing, so a missing value means disabled
 		enabled := ctx.FormString("enabled_"+name) == "true"
 		if err := agent_tools.SetMode(ctx, name, mode, enabled); err != nil {
-			ctx.ServerError("SetMode", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 	}

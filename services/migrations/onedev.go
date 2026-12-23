@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"gitea.dev/modules/json"
+	"gitea.dev/modules/jsonlimit"
 	"gitea.dev/modules/log"
 	base "gitea.dev/modules/migration"
 	"gitea.dev/modules/structs"
@@ -80,26 +80,15 @@ type OneDevDownloader struct {
 }
 
 // NewOneDevDownloader creates a new downloader
-func NewOneDevDownloader(ctx context.Context, baseURL *url.URL, username, password, repoPath string) *OneDevDownloader {
-	httpTransport := NewMigrationHTTPTransport()
-	downloader := &OneDevDownloader{
+func NewOneDevDownloader(_ context.Context, baseURL *url.URL, username, password, repoPath string) *OneDevDownloader {
+	return &OneDevDownloader{
 		baseURL:  baseURL,
 		repoPath: repoPath,
-		client: &http.Client{
-			Transport: roundTripperFunc(
-				func(req *http.Request) (*http.Response, error) {
-					req = req.Clone(ctx)
-					if username != "" && password != "" {
-						req.SetBasicAuth(username, password)
-					}
-					return httpTransport.RoundTrip(req)
-				}),
-		},
+
+		client:       newMigrationHTTPClient(baseURL.String(), basicAuthorization(username, password)),
 		userMap:      make(map[int64]*onedevUser),
 		milestoneMap: make(map[int64]string),
 	}
-
-	return downloader
 }
 
 // String implements Stringer
@@ -142,8 +131,7 @@ func (d *OneDevDownloader) callAPI(ctx context.Context, endpoint string, paramet
 	}
 	defer resp.Body.Close()
 
-	decoder := json.NewDecoder(resp.Body)
-	return decoder.Decode(&result)
+	return jsonlimit.DecodeWithLimit(resp.Body, 100*1024*1024, &result)
 }
 
 func (d *OneDevDownloader) getServerVersionByEndpoint(ctx context.Context, endpoint string) (*version.Version, error) {
@@ -529,6 +517,8 @@ func (d *OneDevDownloader) GetPullRequests(ctx context.Context, page, perPage in
 		Description    string     `json:"description"`
 		TargetBranch   string     `json:"targetBranch"`
 		SourceBranch   string     `json:"sourceBranch"`
+		TargetProject  int64      `json:"targetProjectId"`
+		SourceProject  int64      `json:"sourceProjectId"`
 		BaseCommitHash string     `json:"baseCommitHash"`
 		CloseDate      *time.Time `json:"closeDate"`
 		Status         string     `json:"status"` // Possible values: OPEN, MERGED, DISCARDED
@@ -603,8 +593,9 @@ func (d *OneDevDownloader) GetPullRequests(ctx context.Context, page, perPage in
 				SHA:      mergePreview.TargetHeadCommitHash,
 				RepoName: d.repoPath,
 			},
-			ForeignIndex: pr.ID,
-			Context:      onedevIssueContext{IsPullRequest: true},
+			ForeignIndex:  pr.ID,
+			Context:       onedevIssueContext{IsPullRequest: true},
+			HeadUntrusted: pr.SourceProject != pr.TargetProject,
 		})
 
 		// SECURITY: Ensure that the PR is safe

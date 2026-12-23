@@ -234,12 +234,34 @@ func writeJSON(w http.ResponseWriter, body map[string]any) {
 
 var engineOnce sync.Once
 
+// prepareTestDatabase loads the fixtures without starting the ids of the agent's tables over: a run
+// or a mention an earlier test left behind would otherwise work on the rows of the next one.
+func prepareTestDatabase() error {
+	engine := unittest.GetXORMEngine()
+	sequences, err := engine.QueryString("SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'agent_%'")
+	if err != nil {
+		return err
+	}
+	if err := unittest.PrepareTestDatabase(); err != nil {
+		return err
+	}
+	for _, sequence := range sequences {
+		if _, err := engine.Exec("DELETE FROM sqlite_sequence WHERE name = ?", sequence["name"]); err != nil {
+			return err
+		}
+		if _, err := engine.Exec("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", sequence["name"], sequence["seq"]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // startScriptedAgent points the agent's models at one scripted endpoint and returns the
 // session a test can drive, with the user whose rights its tools run with.
 func startScriptedAgent(t *testing.T, model *scriptedModel, kind string, repoID int64) (*agent_model.Conversation, *user_model.User) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	key, err := CreateAPIKey(ctx, owner.ID, "scripted-"+t.Name(), "sk-test")

@@ -190,7 +190,7 @@ func TestEngineWaitsForTheApprovalOfAManualTool(t *testing.T) {
 
 // A tool that panics is a failed call, not a dead instance: the model is told and the run ends.
 func TestToolPanicIsAFailedCall(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	user := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 
 	output, err := runToolSafely(context.Background(), panickingTool{}, user,

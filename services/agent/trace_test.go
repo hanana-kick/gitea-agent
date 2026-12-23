@@ -12,7 +12,6 @@ import (
 	"time"
 
 	agent_model "gitea.dev/models/agent"
-	"gitea.dev/models/unittest"
 	"gitea.dev/modules/json"
 	"gitea.dev/modules/setting"
 	"gitea.dev/services/agent/llm"
@@ -24,7 +23,7 @@ import (
 // What a round handed the model is what the trace reads back: the system prompt, the tools that
 // were offered and the messages that were sent, round by round.
 func TestPromptTraceRoundTrip(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	defer func(previous string) { setting.AppDataPath = previous }(setting.AppDataPath)
 	setting.AppDataPath = t.TempDir()
 
@@ -75,7 +74,7 @@ func TestPromptTraceRoundTrip(t *testing.T) {
 // A run's first round is where its traces are counted and where the ones past the bounds go:
 // a tracing instance does not fill its data path.
 func TestPromptTraceKeepsTheNewestRuns(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	defer func(previous string) { setting.AppDataPath = previous }(setting.AppDataPath)
 	setting.AppDataPath = t.TempDir()
 
@@ -113,7 +112,7 @@ func TestPromptTraceKeepsTheNewestRuns(t *testing.T) {
 // The traces of a run go when it is past any of the bounds: too many runs, too old, or more than
 // the traces are allowed to take. The newest is the last to go, and a run inside every bound stays.
 func TestPruneTracesDropsByCountAgeAndSize(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	defer func(previous string) { setting.AppDataPath = previous }(setting.AppDataPath)
 	setting.AppDataPath = t.TempDir()
 	root := filepath.Join(setting.AppDataPath, "agent-prompt-traces")

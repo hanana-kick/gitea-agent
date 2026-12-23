@@ -25,7 +25,7 @@ import (
 // answers for the user who wrote it while its tools work as the agent's own account. A comment
 // the agent wrote, or one that names nobody, starts nothing.
 func TestMentionStartsARunForTheMentioningUser(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
@@ -80,7 +80,7 @@ func TestMentionStartsARunForTheMentioningUser(t *testing.T) {
 // A session the agent owns writes as the agent, so the thread shows who answered while the
 // reads stay with the user who asked.
 func TestAgentSessionWritesAsTheAgent(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
@@ -100,7 +100,7 @@ func TestAgentSessionWritesAsTheAgent(t *testing.T) {
 // A run whose answer never reached the thread is reported there, and one that did is not said
 // again: the surface hears how the work ended, once.
 func TestMentionReportsWhatTheThreadDidNotHear(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
 	issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 1})
@@ -140,7 +140,7 @@ func TestMentionReportsWhatTheThreadDidNotHear(t *testing.T) {
 // The comment that said the agent was working is the one that says how it ended: a thread keeps
 // one line per run, not a comment for every step.
 func TestStatusCommentIsSettledInPlace(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
@@ -181,7 +181,7 @@ func TestStatusCommentIsSettledInPlace(t *testing.T) {
 // A run whose answer the model wrote itself leaves no working note behind: one line per run, and
 // the answer is the line.
 func TestStatusCommentIsTakenBackWhenTheModelAnswered(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
@@ -210,7 +210,7 @@ func TestStatusCommentIsTakenBackWhenTheModelAnswered(t *testing.T) {
 // A run that waited for an approval when the server restarted cannot be resumed: it ends, and
 // the thread that was told it waits is told that instead of waiting forever.
 func TestWaitingRunDoesNotOutliveARestart(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
@@ -248,7 +248,7 @@ func TestWaitingRunDoesNotOutliveARestart(t *testing.T) {
 
 // A busy thread cannot turn a burst of comments into a burst of model calls.
 func TestMentionStopsAtTheRateLimit(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
@@ -275,7 +275,7 @@ func TestMentionStopsAtTheRateLimit(t *testing.T) {
 
 // A review body that names the agent is a request like a comment, and is answered the same way.
 func TestReviewBodyMentionStartsARun(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
@@ -311,7 +311,7 @@ func TestReviewBodyMentionStartsARun(t *testing.T) {
 // A pull request whose description names the agent asks a question the moment it is opened, and
 // a review comment on a line asks one about that line.
 func TestBodyAndCodeCommentMentionsStartRuns(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)

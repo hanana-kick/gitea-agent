@@ -324,7 +324,11 @@ func (newPullRequestTool) open(ctx context.Context, doer *user_model.User, sessi
 		MergeBase:  mergeBase,
 		Type:       issues_model.PullRequestGitea,
 	}
-	err = pull_service.NewPullRequest(ctx, &pull_service.NewPullRequestOptions{
+	permission, err := access_model.GetDoerRepoPermission(ctx, repository, actor)
+	if err != nil {
+		return "", err
+	}
+	err = pull_service.NewPullRequest(ctx, permission, &pull_service.NewPullRequestOptions{
 		Repo:        repository,
 		Issue:       issue,
 		PullRequest: pullRequest,

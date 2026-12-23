@@ -42,7 +42,7 @@ func newFuncMapWebPage() template.FuncMap {
 		// the transcript asks whether a message carries files, so its meta line can step aside
 		"hasAttachments": func(groups any) bool {
 			value := reflect.ValueOf(groups)
-			if value.Kind() != reflect.Ptr || value.IsNil() || value.Elem().Kind() != reflect.Struct {
+			if value.Kind() != reflect.Pointer || value.IsNil() || value.Elem().Kind() != reflect.Struct {
 				return false
 			}
 			files := value.Elem().FieldByName("Files")
@@ -107,9 +107,6 @@ func newFuncMapWebPage() template.FuncMap {
 		},
 		"ShowFooterPoweredBy": func() bool {
 			return setting.Other.ShowFooterPoweredBy
-		},
-		"AllowedReactions": func() []string {
-			return setting.UI.Reactions
 		},
 		"MetaAuthor": func() string {
 			return setting.UI.Meta.Author

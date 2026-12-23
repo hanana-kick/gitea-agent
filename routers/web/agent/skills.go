@@ -34,7 +34,7 @@ func Skills(ctx *context.Context) {
 
 	list, err := agent_skills.All(ctx)
 	if err != nil {
-		ctx.ServerError("All", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	rows := make([]SkillRow, 0, len(list))

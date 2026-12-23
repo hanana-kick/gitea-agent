@@ -36,8 +36,8 @@ func GetPages(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/Pages"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	pages, has, err := repo_model.GetPages(ctx, ctx.Repo.Repository.ID)
 	if err != nil {
@@ -83,8 +83,8 @@ func UpdatePages(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/Pages"
-	//   "403":
-	//     "$ref": "#/responses/forbidden"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	form := web.GetForm[*api.UpdatePagesOption](ctx)
 	pages, err := repo_service.SetPages(ctx, ctx.Repo.Repository, repo_service.PagesOptions{
@@ -135,10 +135,8 @@ func DeployPages(ctx *context.APIContext) {
 	// responses:
 	//   "201":
 	//     "$ref": "#/responses/PagesDeployment"
-	//   "403":
-	//     "$ref": "#/responses/forbidden"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	form := web.GetForm[*api.DeployPagesOption](ctx)
 	repo := ctx.Repo.Repository
@@ -194,8 +192,8 @@ func DeletePages(ctx *context.APIContext) {
 	// responses:
 	//   "204":
 	//     "$ref": "#/responses/empty"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	if err := repo_service.RemovePages(ctx, ctx.Repo.Repository); err != nil {
 		ctx.APIErrorInternal(err)

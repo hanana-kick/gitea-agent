@@ -55,7 +55,7 @@ func TestHarnessOffersTheToolsThePermissionsAllow(t *testing.T) {
 // answer, the work would never happen and a reader would be shown the syntax of the call format
 // in a comment; the call runs, and only the words around it are what anyone is told.
 func TestHarnessReadsACallTheModelWroteAsText(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	model := newScriptedModel(t, "", "", "the branch is there now")
 	model.textCall = "The page needs a branch of its own, so I will make one.\n" +
 		"<tool_call>\n<function=gitea_create_branch>\n" +
@@ -91,7 +91,7 @@ func TestHarnessReadsACallTheModelWroteAsText(t *testing.T) {
 // A run that can not go on without an answer asks for one: the question waits in the session, and
 // what the reader writes back is what the call returned.
 func TestHarnessAsksAQuestionAndUsesTheAnswer(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	readerDecides(t)
 	ctx := context.Background()
 	model := newScriptedModel(t, agent_tools.AskUserToolName, `{"question":"Which branch should this land in?","options":"main|develop"}`, "landing it in develop")
@@ -148,7 +148,7 @@ func TestHarnessAsksAQuestionAndUsesTheAnswer(t *testing.T) {
 // With nobody to ask, the decision model answers the question the run would have put to a person:
 // autopilot works on, and the session says what was decided in its place.
 func TestHarnessDecisionModelAnswersForAutopilot(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	model := newScriptedModel(t, agent_tools.AskUserToolName,
 		`{"question":"Which branch should this land in?","options":"main|develop"}`, "landing it in develop")
@@ -185,7 +185,7 @@ func TestHarnessDecisionModelAnswersForAutopilot(t *testing.T) {
 // The review a call gets before it runs on its own is a decision, so it answers from the
 // decision role when an instance has set one: a decision takes a model worth asking.
 func TestHarnessDecidesWithItsOwnRole(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	model := newScriptedModel(t, "gitea_create_branch", `{"branch":"review-role-branch","from_branch":"main","repository":"user2/repo1"}`, "the branch is there")
 	conversation, user := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
@@ -214,7 +214,7 @@ func TestHarnessDecidesWithItsOwnRole(t *testing.T) {
 // Autopilot decides for a run instead of asking a reader: the call is reviewed by the model, it
 // runs when the review says so, and what was decided stays in the transcript.
 func TestHarnessAutopilotAllowsAManualCallWithoutAReader(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	// an instance reviews a call before autopilot would, so this spec turns the instance review off
 	// to hold autopilot to the path of its own
@@ -244,7 +244,7 @@ func TestHarnessAutopilotAllowsAManualCallWithoutAReader(t *testing.T) {
 
 // A review that does not vouch for the call is a refusal: nothing runs on a decision nobody made.
 func TestHarnessAutopilotRefusesWhatItsReviewRefuses(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	// an instance reviews a call before autopilot would, so this spec turns the instance review off
 	// to hold autopilot to the path of its own
@@ -276,7 +276,7 @@ func TestHarnessAutopilotRefusesWhatItsReviewRefuses(t *testing.T) {
 // to fail saying so, so the router falls over and the reader is not left with a session that
 // waits. Read as a cancellation, it looked like the reader had stopped it.
 func TestHarnessFailsARunWhoseMemberStaysSilent(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	restore := llm.SetStreamLimitsForTest(200*time.Millisecond, 400*time.Millisecond, 20*time.Millisecond)
 	defer restore()
 
@@ -293,7 +293,7 @@ func TestHarnessFailsARunWhoseMemberStaysSilent(t *testing.T) {
 // A comment that names the agent is answered where it was written: the run is told what it was
 // mentioned in, and the thread it came from hears how the run ended.
 func TestHarnessMentionAnswersInTheThread(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	defer func(previous string) { setting.Agent.Username = previous }(setting.Agent.Username)
@@ -461,7 +461,7 @@ func TestHarnessPromptCarriesTheLandingRule(t *testing.T) {
 // what decided it is kept in the transcript, and where a reader's answer is kept, so the calls of a
 // run are read back in one place whatever decided them.
 func TestHarnessReviewsACallByDefault(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	assert.True(t, setting.Agent.ReviewCalls, "an instance reviews a call unless it is told not to")
 
@@ -495,7 +495,7 @@ func TestHarnessReviewsACallByDefault(t *testing.T) {
 // A review that does not vouch for a call stops it, and a call is kept as refused rather than run
 // on a decision nobody made.
 func TestHarnessRefusesWhatTheReviewRefuses(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	model := newScriptedModel(t, "gitea_create_branch", `{"branch":"reviewed-branch","from_branch":"main","repository":"user2/repo1"}`, "I did not make the branch")
@@ -522,7 +522,7 @@ func TestHarnessRefusesWhatTheReviewRefuses(t *testing.T) {
 // A review that cannot be read is not a decision: the call is put to a reader after all, so nothing
 // runs on a review that said nothing.
 func TestHarnessWaitsForAReaderWhenTheReviewSaysNothing(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	readerDecides(t)
 	ctx := context.Background()
 
@@ -556,7 +556,7 @@ func TestHarnessWaitsForAReaderWhenTheReviewSaysNothing(t *testing.T) {
 // An instance that decides for itself does not stop for a call whose review it could not read: the
 // run goes on, and what it decided is written down where a reader reads it later.
 func TestHarnessAutopilotGoesOnWhenTheReviewSaysNothing(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	previousAutopilot, previousReview := setting.Agent.Autopilot, setting.Agent.ReviewCalls
 	setting.Agent.Autopilot, setting.Agent.ReviewCalls = true, true
@@ -586,7 +586,7 @@ func TestHarnessAutopilotGoesOnWhenTheReviewSaysNothing(t *testing.T) {
 // A model that answers the review in words is read for the one thing that matters, and a review
 // that says neither is not a decision.
 func TestHarnessReadsAVerdictWrittenInWords(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	previousAutopilot, previousReview := setting.Agent.Autopilot, setting.Agent.ReviewCalls
 	setting.Agent.Autopilot, setting.Agent.ReviewCalls = true, true
@@ -619,7 +619,7 @@ func TestHarnessReadsAVerdictWrittenInWords(t *testing.T) {
 // A decision model that does not answer is not the end of a review: the model of the session decides
 // instead, which is what an instance with no decision model assigned would have done.
 func TestHarnessFallsBackToTheSessionsModelForAReview(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	previousAutopilot, previousReview := setting.Agent.Autopilot, setting.Agent.ReviewCalls
 	setting.Agent.Autopilot, setting.Agent.ReviewCalls = false, true

@@ -77,7 +77,7 @@ func ChatEvents(ctx *context.Context) {
 
 	flusher, ok := ctx.Resp.(http.Flusher)
 	if !ok {
-		ctx.ServerError("agent events", errors.New("the response writer does not support streaming"))
+		ctx.ServerErrorAuto(errors.New("the response writer does not support streaming"))
 		return
 	}
 	header := ctx.Resp.Header()
@@ -160,7 +160,7 @@ func ChatEvents(ctx *context.Context) {
 func ChatEventsAll(ctx *context.Context) {
 	flusher, ok := ctx.Resp.(http.Flusher)
 	if !ok {
-		ctx.ServerError("agent events", errors.New("the response writer does not support streaming"))
+		ctx.ServerErrorAuto(errors.New("the response writer does not support streaming"))
 		return
 	}
 	header := ctx.Resp.Header()
@@ -244,7 +244,7 @@ func eventsSince(ctx *context.Context) int64 {
 func replayEvents(ctx *context.Context, conversation *agent_model.Conversation, since int64) {
 	messages, err := agent_service.ListMessages(ctx, conversation.ID, eventsReplay)
 	if err != nil {
-		ctx.ServerError("ListMessages", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	var missed []*agent_model.Message
@@ -305,7 +305,7 @@ func formatEvent(name string, data any, eventID int64) string {
 func messageEventOf(ctx *context.Context, message *agent_model.Message) messageEvent {
 	attachments, err := agent_service.ListMessageAttachments(ctx, []int64{message.ID})
 	if err != nil {
-		ctx.ServerError("ListMessageAttachments", err)
+		ctx.ServerErrorAuto(err)
 		return messageEvent{}
 	}
 	event := messageEvent{
@@ -349,7 +349,7 @@ func messageRoleLabel(ctx *context.Context, role string) string {
 func latestRunState(ctx *context.Context, conversationID int64) *agent_model.Run {
 	run, err := agent_service.LatestRun(ctx, conversationID)
 	if err != nil {
-		ctx.ServerError("LatestRun", err)
+		ctx.ServerErrorAuto(err)
 		return &agent_model.Run{Status: agent_model.RunStatusSucceeded}
 	}
 	if run == nil {

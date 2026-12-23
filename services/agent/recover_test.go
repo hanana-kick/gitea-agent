@@ -9,7 +9,6 @@ import (
 
 	agent_model "gitea.dev/models/agent"
 	"gitea.dev/models/db"
-	"gitea.dev/models/unittest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +17,7 @@ import (
 // A run the process was in the middle of when it died ends with that in its record, and the
 // session it answered in is nobody's to wait on any more.
 func TestRecoverRunsFailsTheRunARestartInterrupted(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	conversation := &agent_model.Conversation{Kind: agent_model.ConversationKindRepository, OwnerID: 2, RepoID: 1, Title: "interrupted"}
@@ -48,7 +47,7 @@ func TestRecoverRunsFailsTheRunARestartInterrupted(t *testing.T) {
 // A run that waited on a call when the server restarted cannot be resumed by this process: it
 // ends, and the call it waited on is closed instead of left pending for nobody.
 func TestRecoverRunsExpiresTheApprovalOfAWaitingRun(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	conversation := &agent_model.Conversation{Kind: agent_model.ConversationKindRepository, OwnerID: 2, RepoID: 1, Title: "waiting"}
@@ -81,7 +80,7 @@ func TestRecoverRunsExpiresTheApprovalOfAWaitingRun(t *testing.T) {
 // Runs that never started are handed to the workers again, oldest first, so a restart resumes
 // work in the order it was asked for rather than the order the rows happen to sit in.
 func TestRecoverRunsRequeuesTheRunsThatNeverStarted(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	conversation := &agent_model.Conversation{Kind: agent_model.ConversationKindRepository, OwnerID: 2, RepoID: 1, Title: "queued"}
@@ -121,7 +120,7 @@ func TestRecoverRunsRequeuesTheRunsThatNeverStarted(t *testing.T) {
 // A run that is going is stopped through the context its worker gave it: the worker settles the
 // run itself, so cancelling only has to ask.
 func TestCancelRunStopsAnActiveRunThroughItsContext(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	conversation := &agent_model.Conversation{Kind: agent_model.ConversationKindRepository, OwnerID: 2, RepoID: 1, Title: "active"}
@@ -146,7 +145,7 @@ func TestCancelRunStopsAnActiveRunThroughItsContext(t *testing.T) {
 // A run still in the queue is not held by a worker: cancelling ends it here, and the worker that
 // later finds it has nothing left to do.
 func TestCancelRunFinishesAQueuedRunNoWorkerHolds(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	conversation := &agent_model.Conversation{Kind: agent_model.ConversationKindRepository, OwnerID: 2, RepoID: 1, Title: "queued"}
@@ -167,7 +166,7 @@ func TestCancelRunFinishesAQueuedRunNoWorkerHolds(t *testing.T) {
 // Cancelling a run that waits for its reader also answers the question it asked: the run is
 // canceled and its call is closed, so no reader is left deciding a call nobody waits for.
 func TestCancelRunFinishesAWaitingRunAndExpiresItsApproval(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	conversation := &agent_model.Conversation{Kind: agent_model.ConversationKindRepository, OwnerID: 2, RepoID: 1, Title: "waiting"}
@@ -196,7 +195,7 @@ func TestCancelRunFinishesAWaitingRunAndExpiresItsApproval(t *testing.T) {
 
 // A session with nothing going on has nothing to cancel, and says so.
 func TestCancelRunWithNothingActiveReportsIt(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	for _, tc := range []struct {

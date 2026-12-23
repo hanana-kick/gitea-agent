@@ -131,8 +131,8 @@ func Search(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/SearchResults"
-	//   "422":
-	//     "$ref": "#/responses/validationError"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	private := ctx.IsSigned && (ctx.FormString("private") == "" || ctx.FormBool("private"))
 
@@ -150,7 +150,6 @@ func Search(ctx *context.APIContext) {
 		StarredByID:        ctx.FormInt64("starredBy"),
 		IncludeDescription: ctx.FormBool("includeDesc"),
 	}
-	opts.ApplyPublicOnly(ctx.PublicOnly)
 
 	if ctx.FormString("template") != "" {
 		opts.Template = optional.Some(ctx.FormBool("template"))
@@ -216,6 +215,7 @@ func Search(ctx *context.APIContext) {
 				OK:    false,
 				Error: err.Error(),
 			})
+			return
 		}
 		results[i] = convert.ToRepo(ctx, repo, permission)
 	}
@@ -262,6 +262,7 @@ func CreateUserRepo(ctx *context.APIContext, owner *user_model.User, opt api.Cre
 	repo, err = repo_model.GetRepositoryByID(ctx, repo.ID)
 	if err != nil {
 		ctx.APIErrorInternal(err)
+		return
 	}
 
 	ctx.JSON(http.StatusCreated, convert.ToRepo(ctx, repo, access_model.Permission{AccessMode: perm.AccessModeOwner}))
@@ -284,12 +285,8 @@ func Create(ctx *context.APIContext) {
 	// responses:
 	//   "201":
 	//     "$ref": "#/responses/Repository"
-	//   "400":
+	//   default:
 	//     "$ref": "#/responses/error"
-	//   "409":
-	//     description: The repository with the same name already exists.
-	//   "422":
-	//     "$ref": "#/responses/validationError"
 	opt := web.GetForm[*api.CreateRepoOption](ctx)
 	if ctx.Doer.IsOrganization() {
 		// Shouldn't reach this condition, but just in case.
@@ -326,14 +323,8 @@ func Generate(ctx *context.APIContext) {
 	// responses:
 	//   "201":
 	//     "$ref": "#/responses/Repository"
-	//   "403":
-	//     "$ref": "#/responses/forbidden"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
-	//   "409":
-	//     description: The repository with the same name already exists.
-	//   "422":
-	//     "$ref": "#/responses/validationError"
+	//   default:
+	//     "$ref": "#/responses/error"
 	form := web.GetForm[*api.GenerateRepoOption](ctx)
 
 	if !ctx.Repo.Repository.IsTemplate {
@@ -438,12 +429,8 @@ func CreateOrgRepoDeprecated(ctx *context.APIContext) {
 	// responses:
 	//   "201":
 	//     "$ref": "#/responses/Repository"
-	//   "422":
-	//     "$ref": "#/responses/validationError"
-	//   "403":
-	//     "$ref": "#/responses/forbidden"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	CreateOrgRepo(ctx)
 }
@@ -470,12 +457,8 @@ func CreateOrgRepo(ctx *context.APIContext) {
 	// responses:
 	//   "201":
 	//     "$ref": "#/responses/Repository"
-	//   "400":
+	//   default:
 	//     "$ref": "#/responses/error"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
-	//   "403":
-	//     "$ref": "#/responses/forbidden"
 	opt := web.GetForm[*api.CreateRepoOption](ctx)
 	orgName := ctx.PathParam("org")
 	org := prepareDoerCreateRepoInOrg(ctx, orgName)
@@ -506,8 +489,8 @@ func Get(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/Repository"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	if err := ctx.Repo.Repository.LoadAttributes(ctx); err != nil {
 		ctx.APIErrorInternal(err)
@@ -534,8 +517,8 @@ func GetByID(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/Repository"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	repo, err := repo_model.GetRepositoryByID(ctx, ctx.PathParamInt64("id"))
 	if err != nil {
@@ -546,11 +529,6 @@ func GetByID(ctx *context.APIContext) {
 		}
 		return
 	}
-	if !ctx.TokenCanAccessRepo(repo) {
-		ctx.APIErrorNotFound()
-		return
-	}
-
 	permission, err := access_model.GetDoerRepoPermission(ctx, repo, ctx.Doer)
 	if err != nil {
 		ctx.APIErrorInternal(err)
@@ -588,12 +566,8 @@ func Edit(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/Repository"
-	//   "403":
-	//     "$ref": "#/responses/forbidden"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
-	//   "422":
-	//     "$ref": "#/responses/validationError"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	opts := *web.GetForm[*api.EditRepoOption](ctx)
 
@@ -697,7 +671,7 @@ func updateBasicProperties(ctx *context.APIContext, opts api.EditRepoOption) err
 
 	if ctx.Repo.GitRepo == nil && !repo.IsEmpty {
 		var err error
-		ctx.Repo.GitRepo, err = git.RepositoryFromRequestContextOrOpen(ctx, repo)
+		ctx.Repo.GitRepo, err = git.RepositoryFromRequestContext(ctx, repo)
 		if err != nil {
 			ctx.APIErrorInternal(err)
 			return err
@@ -726,6 +700,7 @@ func updateBasicProperties(ctx *context.APIContext, opts api.EditRepoOption) err
 
 	if oldDefaultBranch != "" {
 		actions_service.SwitchSchedulesToDefaultBranch(ctx, repo, oldDefaultBranch)
+		audit.Record(ctx, audit_model.RepositoryBranchDefault, repo, "default_branch", repo.DefaultBranch)
 	}
 
 	if visibilityChanged {
@@ -777,32 +752,24 @@ func updateRepoUnits(ctx *context.APIContext, opts api.EditRepoOption) error {
 		} else {
 			deleteUnitTypes = append(deleteUnitTypes, unit_model.TypeExternalTracker)
 		}
+
 		if (opts.ExternalTracker == nil || opts.InternalTracker != nil) && !unit_model.TypeIssues.UnitGlobalDisabled() {
 			// Default to built-in tracker
-			var config *repo_model.IssuesConfig
-
-			if opts.InternalTracker != nil {
-				config = &repo_model.IssuesConfig{
-					EnableTimetracker:                opts.InternalTracker.EnableTimeTracker,
-					AllowOnlyContributorsToTrackTime: opts.InternalTracker.AllowOnlyContributorsToTrackTime,
-					EnableDependencies:               opts.InternalTracker.EnableIssueDependencies,
-				}
-			} else if unit, err := repo.GetUnit(ctx, unit_model.TypeIssues); err != nil {
-				// Unit type doesn't exist so we make a new config file with default values
-				config = &repo_model.IssuesConfig{
-					EnableTimetracker:                true,
-					AllowOnlyContributorsToTrackTime: true,
-					EnableDependencies:               true,
-				}
-			} else {
+			unit, err := repo.GetUnit(ctx, unit_model.TypeIssues)
+			if err != nil && !errors.Is(err, util.ErrNotExist) {
+				return err
+			}
+			config := repo_model.DefaultIssuesConfig()
+			if err == nil {
 				config = unit.IssuesConfig()
 			}
-
-			units = append(units, repo_model.RepoUnit{
-				RepoID: repo.ID,
-				Type:   unit_model.TypeIssues,
-				Config: config,
-			})
+			if opts.InternalTracker != nil {
+				config.EnableTimetracker = opts.InternalTracker.EnableTimeTracker
+				config.AllowOnlyContributorsToTrackTime = opts.InternalTracker.AllowOnlyContributorsToTrackTime
+				config.EnableDependencies = opts.InternalTracker.EnableIssueDependencies
+				config.CreationRestriction = optional.FromPtr(opts.InternalTracker.CreationRestriction).ValueOrDefault(config.CreationRestriction)
+			}
+			units = append(units, repo_model.RepoUnit{RepoID: repo.ID, Type: unit_model.TypeIssues, Config: config})
 		} else {
 			deleteUnitTypes = append(deleteUnitTypes, unit_model.TypeIssues)
 		}
@@ -828,11 +795,9 @@ func updateRepoUnits(ctx *context.APIContext, opts api.EditRepoOption) error {
 			})
 			deleteUnitTypes = append(deleteUnitTypes, unit_model.TypeWiki)
 		} else if *opts.HasWiki && opts.ExternalWiki == nil && !unit_model.TypeWiki.UnitGlobalDisabled() {
-			config := &repo_model.UnitConfig{}
 			units = append(units, repo_model.RepoUnit{
 				RepoID: repo.ID,
 				Type:   unit_model.TypeWiki,
-				Config: config,
 			})
 			deleteUnitTypes = append(deleteUnitTypes, unit_model.TypeExternalWiki)
 		} else if !*opts.HasWiki {
@@ -888,8 +853,13 @@ func updateRepoUnits(ctx *context.APIContext, opts api.EditRepoOption) error {
 			optional.AssignPtrValue(changed, &config.AllowRebaseUpdate, opts.AllowRebaseUpdate)
 			optional.AssignPtrValue(changed, &config.DefaultDeleteBranchAfterMerge, opts.DefaultDeleteBranchAfterMerge)
 			optional.AssignPtrValue(changed, &config.DefaultAllowMaintainerEdit, opts.DefaultAllowMaintainerEdit)
+			optional.AssignPtrValue(changed, &config.CreationRestriction, opts.PullRequestsCreationRestriction)
 			optional.AssignPtrString(changed, &config.DefaultMergeStyle, opts.DefaultMergeStyle)
 			optional.AssignPtrString(changed, &config.DefaultUpdateStyle, opts.DefaultUpdateStyle)
+			optional.AssignPtrString(changed, &config.DefaultSquashMergeMessage, opts.SquashMergeCommitMessage)
+			if opts.SquashMergeCommitMessage != nil && !config.DefaultSquashMergeMessage.IsValid() {
+				return util.NewInvalidArgumentErrorf("invalid squash_merge_commit_message: %s", config.DefaultSquashMergeMessage)
+			}
 			// only validate update-style fields when the caller is actually changing one of them,
 			// so unrelated PATCH calls don't reject historical configs.
 			if opts.AllowMergeUpdate != nil || opts.AllowRebaseUpdate != nil || opts.DefaultUpdateStyle != nil {
@@ -933,14 +903,15 @@ func updateRepoUnits(ctx *context.APIContext, opts api.EditRepoOption) error {
 		}
 	}
 
-	if opts.HasReleases != nil && !unit_model.TypeReleases.UnitGlobalDisabled() {
-		if *opts.HasReleases {
-			units = append(units, repo_model.RepoUnit{
-				RepoID: repo.ID,
-				Type:   unit_model.TypeReleases,
-			})
-		} else {
+	if !unit_model.TypeReleases.UnitGlobalDisabled() {
+		if opts.HasReleases != nil && !*opts.HasReleases {
 			deleteUnitTypes = append(deleteUnitTypes, unit_model.TypeReleases)
+		} else if opts.HasReleases != nil || (opts.ImmutableReleases != nil && repo.UnitEnabled(ctx, unit_model.TypeReleases)) {
+			unit := *repo.MustGetUnit(ctx, unit_model.TypeReleases) // copied, so the rewritten row keeps its public access settings
+			unit.ID = 0
+			config := unit.ReleasesConfig()
+			config.ImmutableReleases = optional.FromPtr(opts.ImmutableReleases).ValueOrDefault(config.ImmutableReleases) && !repo.IsMirror
+			units = append(units, unit)
 		}
 	}
 
@@ -984,28 +955,12 @@ func updateRepoArchivedState(ctx *context.APIContext, opts api.EditRepoOption) e
 			ctx.APIError(http.StatusUnprocessableEntity, err.Error())
 			return err
 		}
-		if *opts.Archived {
-			if err := repo_model.SetArchiveRepoState(ctx, repo, *opts.Archived); err != nil {
-				log.Error("Tried to archive a repo: %s", err)
-				ctx.APIErrorInternal(err)
-				return err
-			}
-			if err := actions_service.CleanRepoScheduleTasks(ctx, repo); err != nil {
-				log.Error("CleanRepoScheduleTasks for archived repo %s/%s: %v", ctx.Repo.Owner.Name, repo.Name, err)
-			}
-			log.Trace("Repository was archived: %s/%s", ctx.Repo.Owner.Name, repo.Name)
-		} else {
-			if err := repo_model.SetArchiveRepoState(ctx, repo, *opts.Archived); err != nil {
-				log.Error("Tried to un-archive a repo: %s", err)
-				ctx.APIErrorInternal(err)
-				return err
-			}
-			if ctx.Repo.Repository.UnitEnabled(ctx, unit_model.TypeActions) {
-				if err := actions_service.DetectAndHandleSchedules(ctx, repo); err != nil {
-					log.Error("DetectAndHandleSchedules for un-archived repo %s/%s: %v", ctx.Repo.Owner.Name, repo.Name, err)
-				}
-			}
-			log.Trace("Repository was un-archived: %s/%s", ctx.Repo.Owner.Name, repo.Name)
+		if *opts.Archived == repo.IsArchived {
+			return nil
+		}
+		if err := repo_service.SetRepositoryArchived(ctx, repo, *opts.Archived); err != nil {
+			ctx.APIErrorInternal(err)
+			return err
 		}
 	}
 	return nil
@@ -1090,22 +1045,20 @@ func updateMirror(ctx *context.APIContext, opts api.EditRepoOption) error {
 			authPassword = authToken
 		}
 
-		composedAddress, err := git.ParseRemoteAddr(repo.OriginalURL, authUsername, authPassword)
+		util.RemoveURLCredentials(remoteURL.URL)
+		mirror.RemoteAddress = remoteURL.String()
+		composedAddress, err := git.ParseRemoteAddr(mirror.RemoteAddress, authUsername, authPassword)
 		if err == nil {
-			err = migrations.IsMigrateURLAllowed(composedAddress, ctx.Doer)
+			err = migrations.IsMigrateURLAllowed(composedAddress)
 		}
 		if err != nil {
 			handleRemoteAddrError(ctx, err)
 			return err
 		}
 
-		if err := mirror_service.UpdateAddress(ctx, mirror, composedAddress); err != nil {
-			ctx.APIErrorInternal(err)
+		if err := mirror_service.UpdateAddress(ctx, ctx.Doer, mirror, composedAddress); err != nil {
+			ctx.APIErrorAuto(err)
 			return err
-		}
-
-		if sanitized, err := util.SanitizeURL(repo.OriginalURL); err == nil {
-			mirror.RemoteAddress = sanitized
 		}
 	}
 
@@ -1140,17 +1093,14 @@ func Delete(ctx *context.APIContext) {
 	// responses:
 	//   "204":
 	//     "$ref": "#/responses/empty"
-	//   "403":
-	//     "$ref": "#/responses/forbidden"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	owner := ctx.Repo.Owner
 	repo := ctx.Repo.Repository
 
-	if ctx.Repo.GitRepo != nil {
-		ctx.Repo.GitRepo.Close()
-	}
+	ctx.Repo.GitRepo.MustClose()
+	ctx.Repo.GitRepo = nil
 
 	if err := repo_service.DeleteRepository(ctx, ctx.Doer, repo, true); err != nil {
 		ctx.APIErrorInternal(err)
@@ -1182,8 +1132,8 @@ func GetIssueTemplates(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/IssueTemplates"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	ret := issue.ParseTemplatesFromDefaultBranch(ctx, ctx.Repo.Repository, ctx.Repo.GitRepo)
 	if cnt := len(ret.TemplateErrors); cnt != 0 {
 		ctx.Resp.Header().Add("X-Gitea-Warning", "error occurs when parsing issue template: count="+strconv.Itoa(cnt))
@@ -1212,8 +1162,8 @@ func GetIssueConfig(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/RepoIssueConfig"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	issueConfig, _ := issue.GetTemplateConfigFromDefaultBranch(ctx, ctx.Repo.Repository, ctx.Repo.GitRepo)
 	ctx.JSON(http.StatusOK, issueConfig)
 }
@@ -1239,8 +1189,8 @@ func ValidateIssueConfig(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/RepoIssueConfigValidation"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	_, err := issue.GetTemplateConfigFromDefaultBranch(ctx, ctx.Repo.Repository, ctx.Repo.GitRepo)
 
 	if err == nil {
@@ -1283,8 +1233,8 @@ func ListRepoActivityFeeds(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/ActivityFeedsList"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 
 	listOptions := utils.GetListOptions(ctx)
 
@@ -1295,7 +1245,6 @@ func ListRepoActivityFeeds(ctx *context.APIContext) {
 		Date:           ctx.FormString("date"),
 		ListOptions:    listOptions,
 	}
-	opts.ApplyPublicOnly(ctx.PublicOnly)
 
 	feeds, count, err := feed_service.GetFeeds(ctx, opts)
 	if err != nil {

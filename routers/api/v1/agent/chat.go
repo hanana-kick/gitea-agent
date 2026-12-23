@@ -170,10 +170,8 @@ func CreateSession(ctx *context.APIContext) {
 	// responses:
 	//   "201":
 	//     "$ref": "#/responses/AgentSession"
-	//   "403":
-	//     "$ref": "#/responses/forbidden"
-	//   "422":
-	//     "$ref": "#/responses/validationError"
+	//   default:
+	//     "$ref": "#/responses/error"
 	form := web.GetForm[*api.CreateAgentSessionOption](ctx)
 	switch form.Kind {
 	case agent_model.ConversationKindRepository:
@@ -251,8 +249,8 @@ func GetSession(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/AgentSession"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	session, ok := sessionOf(ctx)
 	if !ok {
 		return
@@ -277,8 +275,8 @@ func DeleteSession(ctx *context.APIContext) {
 	// responses:
 	//   "204":
 	//     description: session deleted
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	session, ok := sessionOf(ctx)
 	if !ok {
 		return
@@ -314,8 +312,8 @@ func SetSessionAutopilot(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/AgentSession"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	session, ok := sessionOf(ctx)
 	if !ok {
 		return
@@ -353,8 +351,8 @@ func ListSessionMessages(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/AgentMessageList"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	session, ok := sessionOf(ctx)
 	if !ok {
 		return
@@ -417,10 +415,8 @@ func PostSessionMessage(ctx *context.APIContext) {
 	// responses:
 	//   "202":
 	//     "$ref": "#/responses/AgentRun"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
-	//   "422":
-	//     "$ref": "#/responses/validationError"
+	//   default:
+	//     "$ref": "#/responses/error"
 	session, ok := sessionOf(ctx)
 	if !ok {
 		return
@@ -452,8 +448,8 @@ func StopSession(ctx *context.APIContext) {
 	// responses:
 	//   "204":
 	//     description: the run was stopped
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	session, ok := sessionOf(ctx)
 	if !ok {
 		return
@@ -482,8 +478,8 @@ func ListSessionApprovals(ctx *context.APIContext) {
 	// responses:
 	//   "200":
 	//     "$ref": "#/responses/AgentApprovalList"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	session, ok := sessionOf(ctx)
 	if !ok {
 		return
@@ -529,10 +525,8 @@ func AnswerSessionApproval(ctx *context.APIContext) {
 	// responses:
 	//   "204":
 	//     description: the answer was taken
-	//   "403":
-	//     "$ref": "#/responses/forbidden"
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	session, ok := sessionOf(ctx)
 	if !ok {
 		return
@@ -609,8 +603,8 @@ func SessionEvents(ctx *context.APIContext) {
 	//     description: the stream
 	//     schema:
 	//       type: string
-	//   "404":
-	//     "$ref": "#/responses/notFound"
+	//   default:
+	//     "$ref": "#/responses/error"
 	session, ok := sessionOf(ctx)
 	if !ok {
 		return

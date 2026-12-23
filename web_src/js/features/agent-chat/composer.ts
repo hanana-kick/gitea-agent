@@ -4,6 +4,7 @@ import type {ComposerInput} from './input.ts';
 import {initPresets} from './presets.ts';
 import {svg} from '../../svg.ts';
 import {createElementFromHTML, toggleElem} from '../../utils/dom.ts';
+import {html, htmlRaw} from '../../utils/html.ts';
 
 // how many files of one kind a list shows before the rest waits behind a single button;
 // keep in step with chatAttachmentLimit in routers/web/agent/chat.go
@@ -71,12 +72,12 @@ export function initAttachmentList(form: HTMLFormElement): () => void {
   const chip = (file: File, index: number, picture: boolean): HTMLElement => {
     const thumb = picture ? URL.createObjectURL(file) : '';
     const body = thumb ?
-      `<img class="agent-chat-attach-thumb" alt="" src="${thumb}">` :
+      html`<img class="agent-chat-attach-thumb" alt="" src="${thumb}">` :
       svg('octicon-paperclip', 14);
     const el = createElementFromHTML<HTMLElement>(
-      `<div class="agent-chat-attachment">${body}<span class="gt-ellipsis"></span>` +
-      `<span class="agent-chat-attachment-size"></span>` +
-      `<button type="button" class="agent-chat-attach-remove" data-tooltip-content="${removeLabel}" aria-label="${removeLabel}">${svg('octicon-x', 14)}</button></div>`,
+      html`<div class="agent-chat-attachment">${htmlRaw(body)}<span class="gt-ellipsis"></span>` +
+      html`<span class="agent-chat-attachment-size"></span>` +
+      html`<button type="button" class="agent-chat-attach-remove" data-tooltip-content="${removeLabel}" aria-label="${removeLabel}">${htmlRaw(svg('octicon-x', 14))}</button></div>`,
     );
     el.querySelector('span')!.textContent = file.name;
     el.querySelector('.agent-chat-attachment-size')!.textContent = formatFileSize(file.size);

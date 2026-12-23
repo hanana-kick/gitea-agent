@@ -58,7 +58,7 @@ func Runs(ctx *context.Context) {
 	}
 	count, err := sess.Limit(50, (page-1)*50).FindAndCount(&runs)
 	if err != nil {
-		ctx.ServerError("find runs", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -71,22 +71,22 @@ func Runs(ctx *context.Context) {
 	}
 	conversations, err := conversationsByID(ctx, conversationIDs)
 	if err != nil {
-		ctx.ServerError("find conversations", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	users, err := usersByID(ctx, userIDs)
 	if err != nil {
-		ctx.ServerError("find users", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	repos, err := repositoriesOf(ctx, conversations)
 	if err != nil {
-		ctx.ServerError("find repositories", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	waiting, err := waitingCalls(ctx, runs)
 	if err != nil {
-		ctx.ServerError("find waiting calls", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	for _, run := range runs {
@@ -129,7 +129,7 @@ func Runs(ctx *context.Context) {
 	}
 	stats, err := agent_service.RunStatsSince(ctx, agent_service.RunStatsWindow(days, time.Now()))
 	if err != nil {
-		ctx.ServerError("RunStatsSince", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -161,7 +161,7 @@ func Runs(ctx *context.Context) {
 	labels["queuedWaitedMinutes"] = string(ctx.Tr("agent.chat_queue_waited_minutes"))
 	encoded, err := json.Marshal(labels)
 	if err != nil {
-		ctx.ServerError("labels", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["LabelsJSON"] = string(encoded)
@@ -175,10 +175,10 @@ func RunTrace(ctx *context.Context) {
 	body, err := agent_service.ReadPromptTrace(ctx.PathParamInt64("id"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
-		ctx.ServerError("read the prompt trace", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Resp.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -190,16 +190,16 @@ func RunTrace(ctx *context.Context) {
 func RunStop(ctx *context.Context) {
 	run, exist, err := db.GetByID[agent_model.Run](ctx, ctx.PathParamInt64("id"))
 	if err != nil {
-		ctx.ServerError("find run", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	if !exist {
-		ctx.NotFound(errors.New("no such run"))
+		ctx.NotFound()
 		return
 	}
 	if err := agent_service.CancelRun(run.ConversationID); err != nil {
 		if !errors.Is(err, agent_service.ErrNoActiveRun{}) {
-			ctx.ServerError("stop run", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		ctx.Flash.Info(ctx.Tr("agent.runs_already_over"))
@@ -214,7 +214,7 @@ func RunStop(ctx *context.Context) {
 func RunsEvents(ctx *context.Context) {
 	flusher, ok := ctx.Resp.(http.Flusher)
 	if !ok {
-		ctx.ServerError("agent runs events", errors.New("the response writer does not support streaming"))
+		ctx.ServerErrorAuto(errors.New("the response writer does not support streaming"))
 		return
 	}
 	header := ctx.Resp.Header()

@@ -17,6 +17,7 @@ import (
 	"gitea.dev/modules/git"
 	"gitea.dev/modules/json"
 	"gitea.dev/modules/log"
+	"gitea.dev/services/mergequeue"
 	pull_service "gitea.dev/services/pull"
 	repo_service "gitea.dev/services/repository"
 )
@@ -123,16 +124,31 @@ func (mergePullRequestTool) merge(ctx context.Context, doer *user_model.User, se
 		case errors.Is(err, pull_service.ErrIsWorkInProgress):
 			return fmt.Sprintf("Pull request %s #%d is a work in progress: take the marker out of its title first.",
 				repository.FullName(), pr.Index), nil
-		case errors.Is(err, pull_service.ErrNotMergeableState), errors.Is(err, pull_service.ErrIsChecking):
+		case errors.Is(err, pull_service.ErrNotMergeableState):
 			return fmt.Sprintf("Pull request %s #%d is not in a mergeable state: read it with gitea_read_pull_request, and read what conflicts with gitea_read_file.",
 				repository.FullName(), pr.Index), nil
 		case errors.Is(err, pull_service.ErrNotReadyToMerge):
 			return fmt.Sprintf("The branch %s protects itself, and %s #%d is not ready for it yet: %s.",
 				pr.BaseBranch, repository.FullName(), pr.Index, err.Error()), nil
+		case errors.Is(err, pull_service.ErrHeadCommitsNotAllVerified):
+			return fmt.Sprintf("The branch %s takes only verified signed commits, and %s #%d has some that are not.",
+				pr.BaseBranch, repository.FullName(), pr.Index), nil
 		case errors.Is(err, pull_service.ErrDependenciesLeft):
 			return fmt.Sprintf("Pull request %s #%d still has open dependencies.", repository.FullName(), pr.Index), nil
 		}
 		return "", err
+	}
+	deleteBranch, err := pull_service.ShouldDeleteBranchAfterMerge(ctx, params.DeleteBranch, repository, pr)
+	if err != nil {
+		return "", err
+	}
+	queued, err := mergequeue.EnqueueIfRequired(ctx, actor, pr, "", false, deleteBranch)
+	if err != nil {
+		return "", err
+	}
+	if queued {
+		return fmt.Sprintf("The branch %s merges through a queue, and %s #%d is in it now. It is not merged yet: it lands when its turn comes and its checks pass.",
+			pr.BaseBranch, repository.FullName(), pr.Index), nil
 	}
 	gitRepo, err := git.OpenRepository(ctx, repository)
 	if err != nil {
@@ -167,7 +183,7 @@ func (mergePullRequestTool) merge(ctx context.Context, doer *user_model.User, se
 	}
 	// the branch a change came from is spent once the change landed, when the repository says so
 	deleted := ""
-	if config, err := pull_service.ShouldDeleteBranchAfterMerge(ctx, params.DeleteBranch, repository, pr); err == nil && config {
+	if deleteBranch {
 		var branch string
 		if err := repo_service.DeleteBranchAfterMerge(ctx, actor, pr.ID, &branch); err != nil {
 			log.Debug("Agent tool gitea_merge_pull_request kept %s of %s: %v", pr.HeadBranch, repository.FullName(), err)

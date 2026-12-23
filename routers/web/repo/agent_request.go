@@ -21,7 +21,7 @@ func prepareAgentRequest(ctx *context.Context, issue *issues_model.Issue) {
 	}
 	thread, waiting, err := agent_service.PendingThreadRequest(ctx, issue.RepoID, issue.ID)
 	if err != nil {
-		ctx.ServerError("PendingThreadRequest", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	if !waiting {
@@ -29,7 +29,7 @@ func prepareAgentRequest(ctx *context.Context, issue *issues_model.Issue) {
 	}
 	may, err := thread.AnswerableBy(ctx, ctx.Doer)
 	if err != nil {
-		ctx.ServerError("AnswerableBy", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	if !may {

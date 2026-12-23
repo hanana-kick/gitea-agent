@@ -10,7 +10,6 @@ import (
 
 	agent_model "gitea.dev/models/agent"
 	"gitea.dev/models/db"
-	"gitea.dev/models/unittest"
 	"gitea.dev/modules/setting"
 	"gitea.dev/modules/timeutil"
 
@@ -143,7 +142,7 @@ func TestTheAlwaysOnSessionGoesAheadOfTheQueue(t *testing.T) {
 
 // A resident session's run is queued ahead of a reader's, whatever kind of session asks.
 func TestAResidentSessionRunIsQueuedAhead(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	previous := engine.queue
 	engine.queue = newRunQueue()
@@ -167,7 +166,7 @@ func TestAResidentSessionRunIsQueuedAhead(t *testing.T) {
 // A waiting run says how long it has already waited: what a run costs cannot be known, but the
 // wait itself is a fact, and a run that is not waiting says nothing about one.
 func TestAWaitingRunSaysHowLongItHasWaited(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	previous := engine.queue
 	engine.queue = newRunQueue()

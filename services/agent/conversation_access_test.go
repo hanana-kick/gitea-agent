@@ -23,7 +23,7 @@ import (
 
 // The instance-wide sessions are the operator's; a normal user can neither open nor delete them.
 func TestConversationResidentAndServerSessionsAreForAdminsOnly(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	admin := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 1})
 	user := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
@@ -46,7 +46,7 @@ func TestConversationResidentAndServerSessionsAreForAdminsOnly(t *testing.T) {
 // A repository session drives an agent that edits code, so read access to the repository is not
 // enough: the owner can use it, a collaborator who may only read can not.
 func TestConversationRepositorySessionsNeedWriteAccess(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	reader := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 20})
@@ -73,7 +73,7 @@ func TestConversationRepositorySessionsNeedWriteAccess(t *testing.T) {
 }
 
 func TestConversationUnknownKindIsNeverUsable(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	admin := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 1})
 
@@ -85,7 +85,7 @@ func TestConversationUnknownKindIsNeverUsable(t *testing.T) {
 // Someone else's session is refused rather than revealed; a missing one is refused as missing,
 // so a caller can tell the two apart only by the error it gets.
 func TestConversationOfAnotherPersonIsRefused(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	stranger := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 4})
@@ -106,7 +106,7 @@ func TestConversationOfAnotherPersonIsRefused(t *testing.T) {
 }
 
 func TestConversationResidentSessionCanNotBeDeleted(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	admin := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 1})
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
@@ -128,7 +128,7 @@ func TestConversationResidentSessionCanNotBeDeleted(t *testing.T) {
 // A session owns more than its transcript: deleting it takes the runs that answered in it, the
 // calls a reader answered and the files sent with it, so nothing is left behind.
 func TestDeletingASessionTakesTheRunsCallsAndFilesItHolds(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 
@@ -175,7 +175,7 @@ func TestDeletingASessionTakesTheRunsCallsAndFilesItHolds(t *testing.T) {
 // answered in it, so every reader who may write the repository has to see it. A reader who may
 // not write it does not, and a session one person started stays their own.
 func TestConversationsOfARepositoryShowTheOneTheAgentOwns(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	writer := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	stranger := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 4})
@@ -221,7 +221,7 @@ func TestConversationsOfARepositoryShowTheOneTheAgentOwns(t *testing.T) {
 // A title is required and capped at 100 runes, counted as runes so a multi-byte one is not cut
 // mid-character.
 func TestConversationTitleIsRequiredAndClippedToItsLimit(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 
@@ -241,7 +241,7 @@ func TestConversationTitleIsRequiredAndClippedToItsLimit(t *testing.T) {
 }
 
 func TestConversationSummaryIsClippedToItsLimit(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 
@@ -259,7 +259,7 @@ func TestConversationSummaryIsClippedToItsLimit(t *testing.T) {
 
 // Only an icon of the set may be stored, and an empty name is how a session drops its icon.
 func TestConversationIconMustBeKnownAndCanBeCleared(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 
@@ -277,7 +277,7 @@ func TestConversationIconMustBeKnownAndCanBeCleared(t *testing.T) {
 }
 
 func TestFolderNameIsRequiredAndNormalized(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	_, err := CreateConversationFolder(ctx, "   ", "")
@@ -302,7 +302,7 @@ func TestFolderNameIsRequiredAndNormalized(t *testing.T) {
 }
 
 func TestFolderDeletionMovesItsConversationsBackToTheRoot(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 
@@ -326,7 +326,7 @@ func TestFolderDeletionMovesItsConversationsBackToTheRoot(t *testing.T) {
 }
 
 func TestAppendMessageRefusesBlankContentAndUnknownRole(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 

@@ -294,6 +294,7 @@ func (listReposTool) Offered(_ context.Context, session Session) (bool, error) {
 func (listReposTool) Run(ctx context.Context, doer *user_model.User, _ Session, _ string) (string, error) {
 	repos, _, err := repo_model.GetUserRepositories(ctx, repo_model.SearchRepoOptions{
 		Actor:       doer,
+		OwnerID:     doer.ID,
 		ListOptions: db_list.ListOptions{Page: 1, PageSize: toolResultLimit},
 	})
 	if err != nil {

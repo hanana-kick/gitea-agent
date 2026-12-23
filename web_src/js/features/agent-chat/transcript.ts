@@ -1,6 +1,7 @@
 import {copyToClipboardWithFeedback} from '../../modules/clipboard.ts';
 import {svg} from '../../svg.ts';
 import {addDelegatedEventListener, createElementFromHTML, toggleElem} from '../../utils/dom.ts';
+import {html, htmlRaw} from '../../utils/html.ts';
 import type {AgentApproval, AgentMessage} from '../../modules/agent-live.ts';
 
 export type AgentChatLabels = {queued: string, queuedAt: string, queuedWaitedSeconds: string, queuedWaitedMinutes: string, waiting: string, running: string, failed: string, canceled: string, error: string, copy: string, edit: string, reasoning: string, thought: string};
@@ -138,9 +139,9 @@ export function buildMessage(message: AgentMessage, opts: {
 
   const actionsEl = document.createElement('div');
   actionsEl.className = 'agent-chat-message-actions';
-  actionsEl.insertAdjacentHTML('beforeend', `<button type="button" class="agent-chat-copy-message" data-tooltip-content="${labels.copy}">${svg('octicon-copy', 14)}</button>`);
+  actionsEl.insertAdjacentHTML('beforeend', html`<button type="button" class="agent-chat-copy-message" data-tooltip-content="${labels.copy}">${htmlRaw(svg('octicon-copy', 14))}</button>`);
   if (message.role === 'user') {
-    actionsEl.insertAdjacentHTML('beforeend', `<button type="button" class="agent-chat-edit-message show-modal" data-modal="#agent-chat-edit-modal" data-modal-form.url="${editURL}${message.id}" data-tooltip-content="${labels.edit}">${svg('octicon-pencil', 14)}</button>`);
+    actionsEl.insertAdjacentHTML('beforeend', html`<button type="button" class="agent-chat-edit-message show-modal" data-modal="#agent-chat-edit-modal" data-modal-form.url="${editURL}${message.id}" data-tooltip-content="${labels.edit}">${htmlRaw(svg('octicon-pencil', 14))}</button>`);
   }
 
   const sourceEl = document.createElement('div');

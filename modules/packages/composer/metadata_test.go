@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"gitea.dev/modules/json"
+	"gitea.dev/modules/packages"
 	"gitea.dev/modules/test"
 
 	"github.com/dsnet/compress/bzip2"
@@ -75,45 +76,28 @@ func TestCommentsUnmarshal(t *testing.T) {
 }
 
 func TestParsePackage(t *testing.T) {
-	t.Run("MissingComposerFile", func(t *testing.T) {
-		data := test.WriteZipArchive(map[string]string{"dummy.txt": ""}).Bytes()
+	for _, tc := range []struct {
+		name, filename, content string
+		expectedError           error
+	}{
+		{"MissingComposerFile", "dummy.txt", "", ErrMissingComposerFile},
+		{"MissingComposerFileInRoot", "sub/sub/composer.json", "", ErrMissingComposerFile},
+		{"InvalidComposerFile", "composer.json", "", nil},
+		{"InvalidPackageName", "composer.json", "{}", ErrInvalidName},
+		{"InvalidPackageVersion", "composer.json", `{"name": "gitea/composer-package", "version": "1.a.3"}`, ErrInvalidVersion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := test.WriteZipArchive(map[string]string{tc.filename: tc.content}).Bytes()
 
-		cp, err := ParsePackage(bytes.NewReader(data))
-		assert.Nil(t, cp)
-		assert.ErrorIs(t, err, ErrMissingComposerFile)
-	})
-
-	t.Run("MissingComposerFileInRoot", func(t *testing.T) {
-		data := test.WriteZipArchive(map[string]string{"sub/sub/composer.json": ""}).Bytes()
-
-		cp, err := ParsePackage(bytes.NewReader(data))
-		assert.Nil(t, cp)
-		assert.ErrorIs(t, err, ErrMissingComposerFile)
-	})
-
-	t.Run("InvalidComposerFile", func(t *testing.T) {
-		data := test.WriteZipArchive(map[string]string{"composer.json": ""}).Bytes()
-
-		cp, err := ParsePackage(bytes.NewReader(data))
-		assert.Nil(t, cp)
-		assert.Error(t, err)
-	})
-
-	t.Run("InvalidPackageName", func(t *testing.T) {
-		data := test.WriteZipArchive(map[string]string{"composer.json": "{}"}).Bytes()
-
-		cp, err := ParsePackage(bytes.NewReader(data))
-		assert.Nil(t, cp)
-		assert.ErrorIs(t, err, ErrInvalidName)
-	})
-
-	t.Run("InvalidPackageVersion", func(t *testing.T) {
-		data := test.WriteZipArchive(map[string]string{"composer.json": `{"name": "gitea/composer-package", "version": "1.a.3"}`}).Bytes()
-
-		cp, err := ParsePackage(bytes.NewReader(data))
-		assert.Nil(t, cp)
-		assert.ErrorIs(t, err, ErrInvalidVersion)
-	})
+			cp, err := ParsePackage(bytes.NewReader(data))
+			assert.Nil(t, cp)
+			if tc.expectedError == nil {
+				assert.Error(t, err)
+			} else {
+				assert.ErrorIs(t, err, tc.expectedError)
+			}
+		})
+	}
 
 	t.Run("InvalidReadmePath", func(t *testing.T) {
 		data := test.WriteZipArchive(map[string]string{"composer.json": `{"name": "gitea/composer-package", "readme": "sub/README.md"}`}).Bytes()
@@ -151,11 +135,13 @@ func TestParsePackage(t *testing.T) {
 		assertValidPackage(t, data, "", "gitea-composer-package.zip")
 	})
 
+	newBzip2Writer := func(w io.Writer) io.WriteCloser {
+		bz2Writer, _ := bzip2.NewWriter(w, nil)
+		return bz2Writer
+	}
+
 	t.Run("ValidTarBz2", func(t *testing.T) {
-		data := test.WriteTarCompression(func(w io.Writer) io.WriteCloser {
-			bz2Writer, _ := bzip2.NewWriter(w, nil)
-			return bz2Writer
-		}, map[string]string{"composer.json": buildComposerContent("1.0"), "README.md": readme}).Bytes()
+		data := test.WriteTarCompression(newBzip2Writer, map[string]string{"composer.json": buildComposerContent("1.0"), "README.md": readme}).Bytes()
 		assertValidPackage(t, data, "1.0", "gitea-composer-package.1.0.tar.bz2")
 	})
 
@@ -164,6 +150,18 @@ func TestParsePackage(t *testing.T) {
 			return gzip.NewWriter(w)
 		}, map[string]string{"composer.json": buildComposerContent(""), "README.md": readme}).Bytes()
 		assertValidPackage(t, data, "", "gitea-composer-package.tar.gz")
+	})
+
+	t.Run("DecompressionLimit", func(t *testing.T) {
+		defer test.MockVariableValue(&packages.ArchiveDecompressionFloor, 0)()
+		files := map[string]string{"dummy.txt": strings.Repeat("\x00", 1024*1024)}
+		for _, data := range [][]byte{
+			test.WriteTarCompression(gzip.NewWriter, files).Bytes(),
+			test.WriteTarCompression(newBzip2Writer, files).Bytes(),
+		} {
+			_, err := ParsePackage(bytes.NewReader(data))
+			assert.ErrorIs(t, err, packages.ErrContentTooLarge)
+		}
 	})
 
 	t.Run("ReadmeEncoding", func(t *testing.T) {

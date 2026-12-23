@@ -24,14 +24,6 @@ func ParseDeadlineDateToEndOfDay(date string) (timeutil.TimeStamp, error) {
 	return timeutil.TimeStamp(deadline.Unix()), nil
 }
 
-func ParseAPIDeadlineToEndOfDay(t *time.Time) (timeutil.TimeStamp, error) {
-	if t == nil || t.IsZero() || t.Unix() == 0 {
-		return 0, nil
-	}
-	deadline := time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 0, setting.DefaultUILocation)
-	return timeutil.TimeStamp(deadline.Unix()), nil
-}
-
 func ApplyAPIDeadlineTimestamp(field *timeutil.TimeStamp, input optional.Option[*string], remove *bool) (changed bool, err error) {
 	old := *field
 	if remove != nil && *remove || input.Has() && (input.Value() == nil || *input.Value() == "") {

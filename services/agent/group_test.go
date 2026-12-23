@@ -46,7 +46,7 @@ func TestGroupSlugFromName(t *testing.T) {
 // out of either.
 func groupClassFixture(t *testing.T) (*agent_model.Provider, GroupMemberTarget, GroupMemberTarget) {
 	t.Helper()
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
@@ -144,7 +144,7 @@ func containsRef(options []ModelOption, ref string) bool {
 // A group answers the roles that ask for what it fronts, and a refusal says what to do about it: an
 // administrator hitting it has to be able to act on the message rather than guess.
 func TestAGroupAnswersTheRolesThatAskForWhatItFronts(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	provider, chatMember, decisionMember := groupClassFixture(t)
 

@@ -64,9 +64,9 @@ func chatError(ctx *context.Context, err error) {
 	switch {
 	case errors.Is(err, agent_service.ErrConversationNotFound{}), errors.Is(err, agent_service.ErrConversationDenied{}):
 		// a session the doer may not use must not be distinguishable from a missing one
-		ctx.NotFound(nil)
+		ctx.NotFound()
 	default:
-		ctx.ServerError("agent chat", err)
+		ctx.ServerErrorAuto(err)
 	}
 }
 
@@ -116,7 +116,7 @@ func prepareList(ctx *context.Context) {
 func preparePanel(ctx *context.Context, tpl templates.TplName, classes string) {
 	body, err := ctx.RenderToHTML(tpl, ctx.Data)
 	if err != nil {
-		ctx.ServerError("RenderToHTML", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["PanelClasses"] = classes
@@ -151,12 +151,12 @@ func prepareSessionPanel(ctx *context.Context, session *agent_model.Conversation
 func prepareChat(ctx *context.Context, session *agent_model.Conversation, repo *repo_model.Repository) {
 	list, err := agent_service.ListConversations(ctx, ctx.Doer)
 	if err != nil {
-		ctx.ServerError("ListConversations", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	repos, err := agent_service.WritableRepositories(ctx, ctx.Doer, 50)
 	if err != nil {
-		ctx.ServerError("WritableRepositories", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -166,7 +166,7 @@ func prepareChat(ctx *context.Context, session *agent_model.Conversation, repo *
 	if session != nil && session.Kind == agent_model.ConversationKindRepository {
 		sessionRepo, err := repo_model.GetRepositoryByID(ctx, session.RepoID)
 		if err != nil {
-			ctx.ServerError("GetRepositoryByID", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		promptRepo = sessionRepo
@@ -203,7 +203,7 @@ func prepareChat(ctx *context.Context, session *agent_model.Conversation, repo *
 	ctx.Data["Sessions"] = list
 	busy, err := agent_service.BusyConversationIDs(ctx)
 	if err != nil {
-		ctx.ServerError("BusyConversationIDs", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["BusySessions"] = busy
@@ -220,7 +220,7 @@ func prepareChat(ctx *context.Context, session *agent_model.Conversation, repo *
 	if session != nil {
 		messages, err := agent_service.ListMessages(ctx, session.ID, chatMessagePageSize)
 		if err != nil {
-			ctx.ServerError("ListMessages", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		oldestID := int64(0)
@@ -229,7 +229,7 @@ func prepareChat(ctx *context.Context, session *agent_model.Conversation, repo *
 		}
 		hasOlder, err := agent_service.HasMessagesBefore(ctx, session.ID, oldestID)
 		if err != nil {
-			ctx.ServerError("HasMessagesBefore", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		messageIDs := make([]int64, 0, len(messages))
@@ -238,7 +238,7 @@ func prepareChat(ctx *context.Context, session *agent_model.Conversation, repo *
 		}
 		attachments, err := agent_service.ListMessageAttachments(ctx, messageIDs)
 		if err != nil {
-			ctx.ServerError("ListMessageAttachments", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		ctx.Data["Messages"] = messages
@@ -249,21 +249,21 @@ func prepareChat(ctx *context.Context, session *agent_model.Conversation, repo *
 		ctx.Data["LastMessageID"] = lastMessageID(messages)
 		approvals, err := agent_service.PendingApprovals(ctx, session.ID)
 		if err != nil {
-			ctx.ServerError("PendingApprovals", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		ctx.Data["PendingApprovals"] = approvals
 		role := agent_service.ModelRoleForKind(session.Kind)
 		ref, err := agent_service.ModelRoleRef(ctx, role)
 		if err != nil {
-			ctx.ServerError("ModelRoleRef", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		ctx.Data["RoleModelLabel"] = agent_service.ModelRefLabel(ctx, ref)
 		ctx.Data["CanAnswer"] = ref != ""
 		run, err := agent_service.LatestRun(ctx, session.ID)
 		if err != nil {
-			ctx.ServerError("LatestRun", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		labels := map[string]string{
@@ -283,7 +283,7 @@ func prepareChat(ctx *context.Context, session *agent_model.Conversation, repo *
 		}
 		labelsJSON, err := json.Marshal(labels)
 		if err != nil {
-			ctx.ServerError("LabelsJSON", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		ctx.Data["LabelsJSON"] = string(labelsJSON)
@@ -309,7 +309,7 @@ func sessionKindOf(session *agent_model.Conversation) string {
 func prepareSkillCommands(ctx *context.Context, kind string) {
 	skills, err := agent_skills.List(ctx, kind)
 	if err != nil {
-		ctx.ServerError("List", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	commands := make([]agentPreset, 0, len(skills))
@@ -325,7 +325,7 @@ func prepareSkillCommands(ctx *context.Context, kind string) {
 	}
 	presets, err := json.Marshal(commands)
 	if err != nil {
-		ctx.ServerError("json.Marshal", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["PresetsJSON"] = string(presets)
@@ -339,7 +339,7 @@ func prepareSuggestions(ctx *context.Context, repo *repo_model.Repository) {
 	// permission is looked up rather than read from the repository context
 	perm, err := access_model.GetDoerRepoPermission(ctx, repo, ctx.Doer)
 	if err != nil {
-		ctx.ServerError("GetDoerRepoPermission", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -391,7 +391,7 @@ func prepareSuggestions(ctx *context.Context, repo *repo_model.Repository) {
 		}
 		if issues, err := issues_model.Issues(ctx, &opts); err == nil {
 			if err := issues.LoadPullRequests(ctx); err != nil {
-				ctx.ServerError("LoadPullRequests", err)
+				ctx.ServerErrorAuto(err)
 				return
 			}
 			for _, issue := range issues {
@@ -432,7 +432,7 @@ func prepareSuggestions(ctx *context.Context, repo *repo_model.Repository) {
 	ctx.Data["Suggestions"] = cards
 	presets, err := json.Marshal(cards)
 	if err != nil {
-		ctx.ServerError("json.Marshal", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["PresetsJSON"] = string(presets)
@@ -472,20 +472,20 @@ func ChatDraft(ctx *context.Context) {
 		kind = agent_model.ConversationKindRepository
 		var err error
 		if repo, err = repo_model.GetRepositoryByID(ctx, repoID); err != nil {
-			ctx.ServerError("GetRepositoryByID", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		if repo == nil {
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		}
 		allowed, err := agent_service.CanUseRepository(ctx, ctx.Doer, repo)
 		if err != nil {
-			ctx.ServerError("CanUseRepository", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		if !allowed {
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		}
 	}
@@ -495,7 +495,7 @@ func ChatDraft(ctx *context.Context) {
 	role := agent_service.ModelRoleForKind(kind)
 	ref, err := agent_service.ModelRoleRef(ctx, role)
 	if err != nil {
-		ctx.ServerError("ModelRoleRef", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["RoleModelLabel"] = agent_service.ModelRefLabel(ctx, ref)
@@ -510,16 +510,16 @@ func RepoAgent(ctx *context.Context) {
 	repo := ctx.Repo.Repository
 	// an agent of one repository is for the users who may drive it, as in the picker
 	if !ctx.Doer.IsAdmin {
-		ctx.NotFound(nil)
+		ctx.NotFound()
 		return
 	}
 	allowed, err := agent_service.CanUseRepository(ctx, ctx.Doer, repo)
 	if err != nil {
-		ctx.ServerError("CanUseRepository", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	if !allowed {
-		ctx.NotFound(nil)
+		ctx.NotFound()
 		return
 	}
 	prepareChat(ctx, nil, repo)
@@ -528,7 +528,7 @@ func RepoAgent(ctx *context.Context) {
 	ctx.Data["PageIsRepoAgent"] = true
 	ref, err := agent_service.ModelRoleRef(ctx, agent_service.ModelRoleForKind(agent_model.ConversationKindRepository))
 	if err != nil {
-		ctx.ServerError("ModelRoleRef", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["RoleModelLabel"] = agent_service.ModelRefLabel(ctx, ref)
@@ -545,40 +545,40 @@ func ChatDraftCreate(ctx *context.Context) {
 	switch kind {
 	case agent_model.ConversationKindRepository:
 		if !ctx.Doer.IsAdmin {
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		}
 		var err error
 		if repo, err = repo_model.GetRepositoryByID(ctx, repoID); err != nil {
-			ctx.ServerError("GetRepositoryByID", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		if repo == nil {
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		}
 		allowed, err := agent_service.CanUseRepository(ctx, ctx.Doer, repo)
 		if err != nil {
-			ctx.ServerError("CanUseRepository", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		if !allowed {
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		}
 	case agent_model.ConversationKindServer:
 		if !ctx.Doer.IsAdmin {
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		}
 	default:
-		ctx.NotFound(nil)
+		ctx.NotFound()
 		return
 	}
 
 	session, err := agent_service.CreateConversation(ctx, kind, ctx.Doer.ID, repoID, chatTitle(ctx, "agent.chat_new_conversation"))
 	if err != nil {
-		ctx.ServerError("CreateConversation", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	message, _, err := agent_service.SubmitUserMessage(ctx, session, ctx.Doer.ID, ctx.FormString("content"))
@@ -639,15 +639,15 @@ func ChatAttachment(ctx *context.Context) {
 	attachment, err := agent_service.GetAttachment(ctx, session.ID, ctx.PathParamInt64("aid"))
 	if err != nil {
 		if errors.Is(err, agent_service.ErrAttachmentNotFound{}) {
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		}
-		ctx.ServerError("GetAttachment", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	file, err := os.Open(agent_service.AttachmentPath(attachment))
 	if err != nil {
-		ctx.NotFound(nil)
+		ctx.NotFound()
 		return
 	}
 	defer file.Close()
@@ -755,7 +755,7 @@ func ChatMessagesBefore(ctx *context.Context) {
 	}
 	messages, err := agent_service.ListMessagesBefore(ctx, session.ID, before, chatMessagePageSize)
 	if err != nil {
-		ctx.ServerError("ListMessagesBefore", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	response := make([]messageEvent, 0, len(messages))
@@ -775,7 +775,7 @@ func ChatExport(ctx *context.Context) {
 	}
 	messages, err := agent_service.ListAllMessages(ctx, session.ID)
 	if err != nil {
-		ctx.ServerError("ListAllMessages", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -814,10 +814,10 @@ func ChatFolderUpdate(ctx *context.Context) {
 func ChatFolderDelete(ctx *context.Context) {
 	if err := agent_service.DeleteConversationFolder(ctx, ctx.PathParamInt64("id")); err != nil {
 		if errors.Is(err, agent_service.ErrConversationFolderNotFound{}) {
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		}
-		ctx.ServerError("DeleteConversationFolder", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Flash.Success(ctx.Tr("agent.chat_folder_deleted"))
@@ -906,7 +906,7 @@ func ChatMessageEdit(ctx *context.Context) {
 		case errors.Is(err, agent_service.ErrMessageNotEditable{}):
 			ctx.Flash.Error(ctx.Tr("agent.chat_edit_only_user"))
 		case errors.Is(err, agent_service.ErrConversationNotFound{}):
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		default:
 			ctx.Flash.Error(ctx.Tr("agent.chat_message_empty"))
@@ -926,7 +926,7 @@ func ChatRunCancel(ctx *context.Context) {
 		return
 	}
 	if err := agent_service.CancelRun(session.ID); err != nil && !errors.Is(err, agent_service.ErrNoActiveRun{}) {
-		ctx.ServerError("CancelRun", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	answer(ctx, session.ID)
@@ -947,7 +947,7 @@ func ChatAutopilot(ctx *context.Context) {
 	}
 	on := ctx.FormString("autopilot") == "on"
 	if err := agent_service.SetConversationAutopilot(ctx, session, on); err != nil {
-		ctx.ServerError("SetConversationAutopilot", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	if on {
@@ -976,7 +976,7 @@ func ChatApprovalAnswer(ctx *context.Context) {
 	case errors.Is(err, agent_service.ErrApprovalNotOwner{}):
 		ctx.Flash.Error(ctx.Tr("agent.chat_approval_not_yours"))
 	default:
-		ctx.ServerError("AnswerQuestion", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	redirectBackOrChat(ctx, session.ID)
@@ -1001,7 +1001,7 @@ func chatApproval(ctx *context.Context, allowed bool) {
 		case errors.Is(err, agent_service.ErrApprovalNotOwner{}):
 			ctx.Flash.Error(ctx.Tr("agent.chat_approval_not_yours"))
 		default:
-			ctx.ServerError("ResolveApproval", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 	}

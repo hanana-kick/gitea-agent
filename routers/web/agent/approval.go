@@ -4,7 +4,6 @@
 package agent
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 
@@ -23,21 +22,21 @@ func Approval(ctx *context.Context) {
 	approval := &agent_model.ToolApproval{}
 	has, err := db.GetEngine(ctx).ID(ctx.PathParamInt64("aid")).Get(approval)
 	if err != nil {
-		ctx.ServerError("get tool approval", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	if !has {
-		ctx.NotFound(errors.New("no such approval"))
+		ctx.NotFound()
 		return
 	}
 	run, hasRun, err := db.GetByID[agent_model.Run](ctx, approval.RunID)
 	if err != nil {
-		ctx.ServerError("get run", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	// only the person whose question started the run answers for it
 	if !hasRun || (run.UserID != 0 && run.UserID != ctx.Doer.ID) {
-		ctx.NotFound(errors.New("no such approval"))
+		ctx.NotFound()
 		return
 	}
 

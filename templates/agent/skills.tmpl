@@ -61,7 +61,7 @@
 		</div>
 	</div>
 
-	<div class="ui modal" id="agent-skill-modal">
+	<dialog class="modal-dialog" id="agent-skill-modal">
 		<div class="header">{{ctx.Locale.Tr "agent.skills_edit"}}</div>
 		<form class="ui form" method="post" action="{{AppSubUrl}}/-/admin/agent/skills">
 			<div class="content">
@@ -101,5 +101,5 @@
 				<button class="ui primary button" type="submit">{{ctx.Locale.Tr "save"}}</button>
 			</div>
 		</form>
-	</div>
+	</dialog>
 {{template "admin/layout_footer" .}}

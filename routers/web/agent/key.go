@@ -36,12 +36,12 @@ func APIKeys(ctx *context.Context) {
 		Keyword:     keyword,
 	})
 	if err != nil {
-		ctx.ServerError("FindAPIKeys", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	usage, err := agent_service.APIKeyUsage(ctx)
 	if err != nil {
-		ctx.ServerError("APIKeyUsage", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -104,7 +104,7 @@ func APIKeyPost(ctx *context.Context) {
 		if invalid, ok := errors.AsType[agent_service.ErrAPIKeyInvalid](err); ok {
 			ctx.Flash.Error(invalid.Error())
 		} else if errors.Is(err, agent_service.ErrAPIKeyNotFound{}) {
-			ctx.NotFound(nil)
+			ctx.NotFound()
 			return
 		} else {
 			ctx.Flash.Error(ctx.Tr("agent.api_key_save_failed", err.Error()))
@@ -121,12 +121,12 @@ func APIKeyDelete(ctx *context.Context) {
 	if err := agent_service.DeleteAPIKey(ctx, ctx.PathParamInt64("id")); err != nil {
 		switch {
 		case errors.Is(err, agent_service.ErrAPIKeyNotFound{}):
-			ctx.NotFound(nil)
+			ctx.NotFound()
 		case errors.Is(err, agent_service.ErrAPIKeyInUse{}):
 			ctx.Flash.Error(ctx.Tr("agent.api_key_in_use"))
 			redirectToAPIKeys(ctx)
 		default:
-			ctx.ServerError("DeleteAPIKey", err)
+			ctx.ServerErrorAuto(err)
 		}
 		return
 	}
@@ -136,8 +136,8 @@ func APIKeyDelete(ctx *context.Context) {
 
 func apiKeyError(ctx *context.Context, err error) {
 	if errors.Is(err, agent_service.ErrAPIKeyNotFound{}) {
-		ctx.NotFound(nil)
+		ctx.NotFound()
 		return
 	}
-	ctx.ServerError("agent api key", err)
+	ctx.ServerErrorAuto(err)
 }

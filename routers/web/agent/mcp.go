@@ -47,7 +47,7 @@ func MCPServers(ctx *context.Context) {
 
 	servers, total, err := agent_mcp.ListServers(ctx, keyword, page, pageSize)
 	if err != nil {
-		ctx.ServerError("ListServers", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	rows := make([]*mcpServerRow, 0, len(servers))
@@ -201,8 +201,8 @@ func renderMCPForm(ctx *context.Context, server *agent_mcp.Server, form mcpForm,
 // mcpError answers a request about a server that is not there.
 func mcpError(ctx *context.Context, err error) {
 	if errors.Is(err, agent_model.ErrMCPServerNotFound{}) {
-		ctx.NotFound(err)
+		ctx.NotFound()
 		return
 	}
-	ctx.ServerError("MCP server", err)
+	ctx.ServerErrorAuto(err)
 }

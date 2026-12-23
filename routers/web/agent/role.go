@@ -38,7 +38,7 @@ func ModelRoles(ctx *context.Context) {
 
 	refs, err := agent_service.GetModelRoleRefs(ctx)
 	if err != nil {
-		ctx.ServerError("GetModelRoleRefs", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	rows := make([]ModelRoleRow, 0, len(agent_model.ModelRoleOptions))
@@ -50,14 +50,14 @@ func ModelRoles(ctx *context.Context) {
 	}
 	options, err := agent_service.ModelOptions(ctx, 200)
 	if err != nil {
-		ctx.ServerError("ModelOptions", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	// each class of role is offered the models that serve it, and an instance with no decision
 	// model is offered every model for that role
 	optionsByClass, err := agent_service.ModelOptionsByClass(ctx, 200)
 	if err != nil {
-		ctx.ServerError("ModelOptionsByClass", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["NoDecisionModels"] = !slices.ContainsFunc(options, func(o agent_service.ModelOption) bool { return o.Decisions })
@@ -91,7 +91,7 @@ func ModelRolesPreset(ctx *context.Context) {
 		}
 		allowed, err := agent_service.CanUseModelRef(ctx, ref)
 		if err != nil {
-			ctx.ServerError("CanUseModelRef", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		if !allowed {
@@ -121,7 +121,7 @@ func ModelRolesPost(ctx *context.Context) {
 		}
 		allowed, err := agent_service.CanUseModelRef(ctx, ref)
 		if err != nil {
-			ctx.ServerError("CanUseModelRef", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 		if !allowed {
@@ -139,7 +139,7 @@ func ModelRolesPost(ctx *context.Context) {
 	}
 	for _, role := range agent_model.ModelRoleOptions {
 		if err := agent_service.SetModelRoleRef(ctx, role, refs[role]); err != nil {
-			ctx.ServerError("SetModelRoleRef", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 	}

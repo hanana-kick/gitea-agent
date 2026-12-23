@@ -52,7 +52,7 @@ func runsOf(t *testing.T, repoID int64) int {
 // A mention from a reader who may not read the repository starts nothing at all: no session,
 // no run, and nothing said in the thread.
 func TestMentionFromAReaderWithoutAccessIsIgnored(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	// the agent owns the fixture's private repository; this reader has no access to it
@@ -71,7 +71,7 @@ func TestMentionFromAReaderWithoutAccessIsIgnored(t *testing.T) {
 // A mention in a repository the agent itself may not read is ignored too: the agent works as
 // its own account, and there is no work it could do there.
 func TestMentionWhereTheAgentHasNoAccessIsIgnored(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	// a private repository of another account, with an issue the agent is named in
@@ -92,7 +92,7 @@ func TestMentionWhereTheAgentHasNoAccessIsIgnored(t *testing.T) {
 // The tools of a run work as the agent's account, not as the account that asked: a read the
 // asker could not make themselves is made by the account the agent works as.
 func TestToolsRunWithTheAgentsRights(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	// the agent owns this private repository; the account that asks has no access to it
 	privateRepo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 2})
@@ -118,7 +118,7 @@ func TestToolsRunWithTheAgentsRights(t *testing.T) {
 // An instance that named no agent account has no rights for a run to work with, so the run
 // fails with that reason rather than answering without any tools.
 func TestARunWithoutAnAgentAccountFails(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	agentUser := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 
 	model := newScriptedModel(t, "", "", "an answer without tools")
