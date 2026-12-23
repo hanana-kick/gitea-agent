@@ -6,9 +6,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"html"
-	"html/template"
-	"regexp"
 	"strings"
 
 	"gitea.dev/models/db"
@@ -18,6 +15,7 @@ import (
 	"gitea.dev/modules/git"
 	"gitea.dev/modules/indexer"
 	code_indexer "gitea.dev/modules/indexer/code"
+	"gitea.dev/modules/indexer/code/gitgrep"
 	"gitea.dev/modules/json"
 	"gitea.dev/modules/log"
 	"gitea.dev/modules/setting"
@@ -247,23 +245,36 @@ func indexedSearch(ctx context.Context, path string) bool {
 	return code_indexer.IsAvailable(ctx)
 }
 
-// indexedLinePattern is the markup an index marks what it matched with; the model reads the text.
-var indexedLinePattern = regexp.MustCompile(`<[^>]*>`)
-
-// searchLineText renders one indexed line as the text it is.
-func searchLineText(formatted template.HTML) string {
-	return strings.TrimSpace(html.UnescapeString(indexedLinePattern.ReplaceAllString(string(formatted), "")))
+// matchedLines renders the lines of a file a search matched, each once and with its number. A file
+// matched by its name alone is named without one.
+func matchedLines(result *code_indexer.Result) []string {
+	if len(result.ContentMatches) == 0 {
+		return []string{result.Filename}
+	}
+	lines := make([]string, 0, len(result.ContentMatches))
+	number, start, last := 1, 0, 0
+	for _, match := range result.ContentMatches {
+		number += strings.Count(result.Content[start:match.Start], "\n")
+		start = match.Start
+		if number == last {
+			continue
+		}
+		last = number
+		text := result.Content[strings.LastIndexByte(result.Content[:start], '\n')+1:]
+		text, _, _ = strings.Cut(text, "\n")
+		lines = append(lines, fmt.Sprintf("%s:%d: %s", result.Filename, number, strings.TrimSpace(text)))
+	}
+	return lines
 }
 
 // searchIndexedCode asks the instance's index, which ranks what it finds. It answers "" when the
 // index has nothing to say, so the caller can search what the index does not hold.
 func searchIndexedCode(ctx context.Context, found *sessionRepo, keyword, language string) (string, error) {
 	total, results, _, err := code_indexer.PerformSearch(ctx, &code_indexer.SearchOptions{
-		RepoIDs:    []int64{found.repository.ID},
-		Keyword:    keyword,
-		Language:   language,
-		SearchMode: indexer.SearchModeWords,
-		Paginator:  &db.ListOptions{Page: 1, PageSize: toolResultLimit},
+		RepoIDs:   []int64{found.repository.ID},
+		Terms:     []string{keyword},
+		Language:  language,
+		Paginator: &db.ListOptions{Page: 1, PageSize: toolResultLimit},
 	})
 	if err != nil {
 		if code_indexer.IsAvailable(ctx) {
@@ -276,13 +287,7 @@ func searchIndexedCode(ctx context.Context, found *sessionRepo, keyword, languag
 	}
 	lines := make([]string, 0, total)
 	for _, result := range results {
-		for _, line := range result.Lines {
-			// the index answers with the lines around a match as well, and a model reads more of a
-			// line it has to look at than of a blank one
-			if text := searchLineText(line.FormattedContent); text != "" {
-				lines = append(lines, fmt.Sprintf("%s:%d: %s", result.Filename, line.Num, text))
-			}
-		}
+		lines = append(lines, matchedLines(result)...)
 	}
 	log.Trace("Agent tool gitea_search_code answered from the index with %d files of %s", len(results), found.repository.FullName())
 	return clip(strings.Join(lines, "\n")), nil
@@ -294,8 +299,8 @@ type searchCodeTool struct{}
 func (searchCodeTool) Name() string { return "gitea_search_code" }
 
 func (searchCodeTool) Description() string {
-	return "Search a repository's code for a word or a phrase, returning path, line and text. What the " +
-		"instance has indexed is searched as words, and the default branch answers. Use it to find where " +
+	return "Search a repository's code for a word or a phrase, returning path, line and text. Case is " +
+		"ignored, and the default branch answers. Use it to find where " +
 		"something is written when you do not know the file."
 }
 
@@ -350,35 +355,56 @@ func (searchCodeTool) search(ctx context.Context, doer *user_model.User, session
 		}
 	}
 
-	results, err := git.GrepSearch(ctx, found.gitRepo, params.Keyword, git.GrepOptions{
-		RefName:           found.ref,
-		MaxResultLimit:    toolResultLimit,
-		ContextLineNumber: 0,
-		PathspecList:      pathspecs(params.Path),
-	})
+	options := &gitgrep.SearchOptions{
+		RepoID:   found.repository.ID,
+		Ref:      git.RefName(found.ref),
+		Terms:    []indexer.SearchTerm{{Kind: indexer.SearchTermLiteral, Text: params.Keyword}},
+		Page:     1,
+		PageSize: toolResultLimit,
+	}
+	if path := strings.Trim(strings.TrimSpace(params.Path), "/"); path != "" {
+		entry, _, err := found.entryAt(ctx, path)
+		if err != nil {
+			return "", err
+		}
+		if !entry.IsDir() {
+			return searchOneFile(ctx, found, entry, path, params.Keyword)
+		}
+		options.Path = path
+	}
+	results, total, _, err := gitgrep.PerformSearch(ctx, found.gitRepo, options)
 	if err != nil {
 		return "", err
 	}
-	if len(results) == 0 {
+	if total == 0 {
 		return fmt.Sprintf("Nothing in %s at %s contains %s.", found.repository.FullName(), found.ref, params.Keyword), nil
 	}
 	log.Trace("Agent tool gitea_search_code found %d files in %s for user %d", len(results), found.repository.FullName(), doer.ID)
 	lines := make([]string, 0, len(results))
 	for _, result := range results {
-		for i, line := range result.LineCodes {
-			lines = append(lines, fmt.Sprintf("%s:%d: %s", result.Filename, result.LineNumbers[i], line))
-		}
+		lines = append(lines, matchedLines(result)...)
 	}
 	return clip(strings.Join(lines, "\n")), nil
 }
 
-// pathspecs narrows a search to what was asked for; a directory is searched recursively.
-func pathspecs(path string) []string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return nil
+// searchOneFile looks through a single file, which the shared search only does for directories.
+func searchOneFile(ctx context.Context, found *sessionRepo, entry *git.TreeEntry, path, keyword string) (string, error) {
+	content, err := entry.Blob(found.gitRepo).GetBlobBytes(ctx, setting.Indexer.MaxIndexerFileSize)
+	if err != nil {
+		return "", err
 	}
-	return []string{strings.TrimSuffix(path, "/")}
+	var lines []string
+	number := 0
+	for line := range strings.Lines(string(content)) {
+		number++
+		if strings.Contains(strings.ToLower(line), strings.ToLower(keyword)) {
+			lines = append(lines, fmt.Sprintf("%s:%d: %s", path, number, strings.TrimSpace(line)))
+		}
+	}
+	if len(lines) == 0 {
+		return fmt.Sprintf("Nothing in %s at %s contains %s.", path, found.ref, keyword), nil
+	}
+	return clip(strings.Join(lines, "\n")), nil
 }
 
 // commitFilesTool changes files and commits them, on a branch that is not the default one.

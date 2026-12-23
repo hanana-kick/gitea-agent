@@ -8,7 +8,7 @@
 				<div class="ui error message">{{.ErrorMsg}}</div>
 			{{end}}
 			{{if .GroupMemberClasses}}
-				<form class="ui form" id="group-form" action="{{.FormAction}}" method="post">
+				<form class="ui form" id="group-form" data-global-init="initAgentGroupForm" action="{{.FormAction}}" method="post">
 					<div class="required field">
 						<label for="name">{{ctx.Locale.Tr "agent.group_name"}}</label>
 						<input id="name" type="text" name="name" value="{{.Form.Name}}" placeholder="{{ctx.Locale.TrString "agent.group_name_placeholder"}}" autofocus required maxlength="100">
@@ -104,59 +104,5 @@
 				<button type="button" class="ui button js-remove-member">{{ctx.Locale.Tr "agent.group_member_remove"}}</button>
 			</div>
 		</template>
-		<script nonce="{{ctx.CspScriptNonce}}">
-			// the bundle that provides jQuery loads after this template, so wait for it
-			document.addEventListener("DOMContentLoaded", () => {
-				// member rows keep their own order: it is the fallback priority
-				const list = document.getElementById("group-members");
-				const template = document.getElementById("group-member-template");
-
-				// Gitea initialises dropdowns with exact word search, which never matches
-				// model ids; these get substring search instead.
-				const initMemberSelect = (select) => {
-					window.$(select).dropdown({fullTextSearch: true, hideDividers: "empty"});
-				};
-
-				// a group holds what answers the same as it does, so only those members are offered.
-				// A dropdown is built from its select once, so the matching one is a new select in a
-				// fresh holder: the catalogue kept in the row template, minus the other kind.
-				const syncMemberClasses = () => {
-					const chosen = document.querySelector('#group-form input[name=class]:checked')?.value || "model";
-					const catalogue = template.content.querySelector("select");
-					for (const holder of list.querySelectorAll(".tw-flex-1")) {
-						const kept = holder.querySelector("select")?.value;
-						const select = catalogue.cloneNode(true);
-						for (const option of Array.from(select.options)) {
-							if (option.dataset.class !== chosen) option.remove();
-						}
-						if (kept && select.querySelector(`option[value="${CSS.escape(kept)}"]`)) select.value = kept;
-						if (select.selectedIndex < 0) select.selectedIndex = 0;
-						const fresh = holder.cloneNode(false);
-						fresh.append(select);
-						holder.replaceWith(fresh);
-						initMemberSelect(select);
-					}
-				};
-
-				const addRow = () => {
-					const row = template.content.cloneNode(true);
-					list.append(row);
-					syncMemberClasses();
-				};
-
-				list.querySelectorAll("select").forEach(initMemberSelect);
-				if (!list.children.length) addRow();
-				syncMemberClasses();
-				document.querySelectorAll('#group-form input[name=class]').forEach((input) => {
-					input.addEventListener("change", syncMemberClasses);
-				});
-				document.getElementById("add-member").addEventListener("click", addRow);
-				list.addEventListener("click", (e) => {
-					if (!e.target.closest(".js-remove-member")) return;
-					e.target.closest(".group-member").remove();
-					if (!list.children.length) addRow();
-				});
-			});
-		</script>
 	{{end}}
 {{template "admin/layout_footer" .}}

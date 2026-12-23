@@ -45,7 +45,7 @@ func ModelGroups(ctx *context.Context) {
 		Keyword:     keyword,
 	})
 	if err != nil {
-		ctx.ServerError("FindModelGroups", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -89,15 +89,15 @@ func ModelGroupEdit(ctx *context.Context) {
 	role, err := agent_service.GetModelGroupByID(ctx, ctx.PathParamInt64("id"))
 	if err != nil {
 		if errors.Is(err, agent_model.ErrModelGroupNotFound{}) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
-		ctx.ServerError("GetModelGroupByID", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	members, err := agent_service.GetGroupMembers(ctx, role.ID)
 	if err != nil {
-		ctx.ServerError("GetGroupMembers", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	renderGroupForm(ctx, role, groupForm{
@@ -114,10 +114,10 @@ func ModelGroupEditPost(ctx *context.Context) {
 	role, err := agent_service.GetModelGroupByID(ctx, ctx.PathParamInt64("id"))
 	if err != nil {
 		if errors.Is(err, agent_model.ErrModelGroupNotFound{}) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
-		ctx.ServerError("GetModelGroupByID", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -147,7 +147,7 @@ func ModelGroupDelete(ctx *context.Context) {
 	id := ctx.PathParamInt64("id")
 	if err := agent_service.DeleteModelGroup(ctx, id); err != nil {
 		if errors.Is(err, agent_model.ErrModelGroupNotFound{}) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
 		ctx.Flash.Error(err.Error())
@@ -163,7 +163,7 @@ func ModelGroupTest(ctx *context.Context) {
 	result, err := agent_service.TestGroup(ctx, id)
 	if err != nil {
 		if errors.Is(err, agent_model.ErrModelGroupNotFound{}) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
 		ctx.Flash.Error(ctx.Tr("agent.group_test_failed", err.Error()))

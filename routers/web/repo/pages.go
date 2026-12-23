@@ -46,16 +46,16 @@ func Pages(ctx *context.Context) {
 	repo := ctx.Repo.Repository
 	pages, has, err := repo_model.GetPages(ctx, repo.ID)
 	if err != nil {
-		ctx.ServerError("GetPages", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	if !has {
-		ctx.NotFound(nil)
+		ctx.NotFound()
 		return
 	}
 	file, ok := pagesPath(ctx.PathParam("*"))
 	if !ok {
-		ctx.NotFound(nil)
+		ctx.NotFound()
 		return
 	}
 	switch pages.Source {
@@ -64,7 +64,7 @@ func Pages(ctx *context.Context) {
 	case repo_model.PagesSourceActions:
 		servePagesFromActions(ctx, repo.ID, file)
 	default:
-		ctx.NotFound(nil)
+		ctx.NotFound()
 	}
 }
 
@@ -73,30 +73,30 @@ func Pages(ctx *context.Context) {
 func servePagesFromBranch(ctx *context.Context, pages *repo_model.Pages, file string) {
 	gitRepo := ctx.Repo.GitRepo
 	if gitRepo == nil {
-		ctx.NotFound(nil)
+		ctx.NotFound()
 		return
 	}
 	commit, err := gitRepo.GetBranchCommit(ctx, pages.Branch)
 	if err != nil {
-		ctx.NotFound(err)
+		ctx.NotFound()
 		return
 	}
 	entry, err := commit.GetTreeEntryByPath(ctx, gitRepo, pageTreePath(pages, file))
 	if err != nil || entry == nil {
-		ctx.NotFound(err)
+		ctx.NotFound()
 		return
 	}
 	if entry.IsDir() || entry.IsSubModule() {
 		// a directory is served by its index, the way a web server does it
 		file = path.Join(file, repo_model.PagesIndex)
 		if entry, err = commit.GetTreeEntryByPath(ctx, gitRepo, pageTreePath(pages, file)); err != nil || entry == nil {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
 	}
 	lastCommit, err := gitRepo.GetTreePathLatestCommit(ctx, commit.ID.String(), pageTreePath(pages, file))
 	if err != nil {
-		ctx.ServerError("GetTreePathLatestCommit", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	blob := entry.Blob(gitRepo)
@@ -110,13 +110,13 @@ func servePagesFromBranch(ctx *context.Context, pages *repo_model.Pages, file st
 	}
 	dataRc, err := blob.DataAsync(ctx)
 	if err != nil {
-		ctx.ServerError("DataAsync", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	defer dataRc.Close()
 	content, err := io.ReadAll(dataRc)
 	if err != nil {
-		ctx.ServerError("ReadAll", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	writePage(ctx, path.Base(file), content, *lastModified)
@@ -131,24 +131,24 @@ func pageTreePath(pages *repo_model.Pages, file string) string {
 func servePagesFromActions(ctx *context.Context, repoID int64, file string) {
 	deployment, has, err := repo_model.GetLatestPagesDeployment(ctx, repoID)
 	if err != nil {
-		ctx.ServerError("GetLatestPagesDeployment", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	if !has {
-		ctx.NotFound(nil)
+		ctx.NotFound()
 		return
 	}
 	root := repo_service.PagesBuildDir(repoID)
 	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(file)))
 	if err != nil {
-		ctx.NotFound(err)
+		ctx.NotFound()
 		return
 	}
 	if info.IsDir() {
 		file = path.Join(file, repo_model.PagesIndex)
 		info, err = os.Stat(filepath.Join(root, filepath.FromSlash(file)))
 		if err != nil {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
 	}
@@ -165,7 +165,7 @@ func servePagesFromActions(ctx *context.Context, repoID int64, file string) {
 	}
 	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
 	if err != nil {
-		ctx.ServerError("ReadFile", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	writePage(ctx, path.Base(file), content, info.ModTime())

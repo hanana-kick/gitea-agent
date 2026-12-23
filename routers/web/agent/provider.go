@@ -62,7 +62,7 @@ func editProvidersRedirect(ctx *context.Context) {
 func Providers(ctx *context.Context) {
 	names, err := agent_service.APIKeyNames(ctx)
 	if err != nil {
-		ctx.ServerError("APIKeyNames", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["Title"] = ctx.Tr("agent.providers_title")
@@ -79,7 +79,7 @@ func Providers(ctx *context.Context) {
 		Keyword:     keyword,
 	})
 	if err != nil {
-		ctx.ServerError("FindProviders", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -151,10 +151,10 @@ func ProviderEdit(ctx *context.Context) {
 	p, err := agent_service.GetProviderByID(ctx, ctx.PathParamInt64("id"))
 	if err != nil {
 		if errors.Is(err, agent_model.ErrProviderNotFound{}) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
-		ctx.ServerError("GetProviderByID", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -173,10 +173,10 @@ func ProviderEditPost(ctx *context.Context) {
 	p, err := agent_service.GetProviderByID(ctx, ctx.PathParamInt64("id"))
 	if err != nil {
 		if errors.Is(err, agent_model.ErrProviderNotFound{}) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
-		ctx.ServerError("GetProviderByID", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -218,10 +218,10 @@ func ProviderEditFetchModels(ctx *context.Context) {
 	p, err := agent_service.GetProviderByID(ctx, ctx.PathParamInt64("id"))
 	if err != nil {
 		if errors.Is(err, agent_model.ErrProviderNotFound{}) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
-		ctx.ServerError("GetProviderByID", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	fetchModels(ctx, p)
@@ -265,7 +265,7 @@ func ProviderDelete(ctx *context.Context) {
 	id := ctx.PathParamInt64("id")
 	if err := agent_service.DeleteProvider(ctx, id); err != nil {
 		if errors.Is(err, agent_model.ErrProviderNotFound{}) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
 		ctx.Flash.Error(err.Error())
@@ -281,7 +281,7 @@ func ProviderTest(ctx *context.Context) {
 	res, err := agent_service.TestProvider(ctx, id, "")
 	if err != nil {
 		if errors.Is(err, agent_model.ErrProviderNotFound{}) {
-			ctx.NotFound(err)
+			ctx.NotFound()
 			return
 		}
 		ctx.Flash.Error(ctx.Tr("agent.test_failed", err.Error()))
@@ -422,7 +422,7 @@ func renderProviderForm(ctx *context.Context, p *agent_model.Provider, form prov
 	ctx.Data["ProviderTypes"] = providerTypes
 	keys, err := agent_service.ListAPIKeys(ctx)
 	if err != nil {
-		ctx.ServerError("ListAPIKeys", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Data["APIKeys"] = keys

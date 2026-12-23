@@ -53,7 +53,7 @@
 	</div>
 
 	{{if .WritableRepos}}
-		<div class="ui modal" id="agent-chat-repository-modal">
+		<dialog class="modal-dialog" id="agent-chat-repository-modal">
 			<div class="header">{{ctx.Locale.Tr "agent.chat_new_conversation"}}</div>
 			<form class="ui form" method="get" action="{{AppSubUrl}}/-/agent/new">
 				<div class="content">
@@ -71,6 +71,6 @@
 					<button class="ui primary button" type="submit">{{ctx.Locale.Tr "agent.chat_new_conversation"}}</button>
 				</div>
 			</form>
-		</div>
+		</dialog>
 	{{end}}
 {{end}}

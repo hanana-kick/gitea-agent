@@ -53,7 +53,7 @@ func runStatus(t *testing.T, runID int64) (*agent_model.Run, bool) {
 // A run nothing is working on is finished by the sweep: a reader sees progress, a failure or
 // an answer, never a request that rests where nothing will move it.
 func TestSweepFinishesRunsNothingIsWorkingOn(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	stale := engineRunTimeout + sweepGrace + time.Minute
 
 	cases := []struct {
@@ -82,7 +82,7 @@ func TestSweepFinishesRunsNothingIsWorkingOn(t *testing.T) {
 // A run that is going, or waits on a call that is really there, is not touched: the sweep
 // only ends what nothing can end.
 func TestSweepLeavesRunsThatAreGoingAlone(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	stale := engineRunTimeout + sweepGrace + time.Minute
 
 	freshRunning := strandedRun(t, agent_model.RunStatusRunning, time.Minute, true)
@@ -109,7 +109,7 @@ func TestSweepLeavesRunsThatAreGoingAlone(t *testing.T) {
 // A run a worker is still holding is left alone, however long it takes: the sweep ends lost
 // work, and a slow answer is not lost work.
 func TestSweepLeavesARunAWorkerIsHolding(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	run := strandedRun(t, agent_model.RunStatusRunning, engineRunTimeout+sweepGrace+time.Minute, true)
 
@@ -128,7 +128,7 @@ func TestSweepLeavesARunAWorkerIsHolding(t *testing.T) {
 // A run whose reader no longer exists cannot be answered by anyone else, so the sweep ends it
 // rather than leaving a request that waits for a reader who will not come back.
 func TestSweepFinishesARunWhoseReaderIsGone(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	run := strandedRun(t, agent_model.RunStatusWaiting, engineRunTimeout+sweepGrace+time.Minute, true)
 	run.UserID = 4242 // no such account
@@ -150,7 +150,7 @@ func TestSweepFinishesARunWhoseReaderIsGone(t *testing.T) {
 // A run that ends has no call left behind: a pending call would let an answer run a write for
 // a request that is over.
 func TestAFinishedRunLeavesNoCallBehind(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	user := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	run := strandedRun(t, agent_model.RunStatusWaiting, time.Minute, true)
@@ -179,7 +179,7 @@ func TestAFinishedRunLeavesNoCallBehind(t *testing.T) {
 // A submit that cannot be stored leaves neither the message nor the run: a message with no
 // run is a request nothing answers.
 func TestASubmitThatFailsStoresNothing(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	user := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	conversation, err := CreateConversation(ctx, agent_model.ConversationKindRepository, user.ID, 1, "submit")
@@ -232,7 +232,7 @@ func idsOf(messages []*agent_model.Message) []int64 {
 // How many sessions are answered at once follows the instance's setting, and never leaves the
 // agent with no worker or with more than the cap.
 func TestTheNumberOfConcurrentSessionsFollowsTheSetting(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	defer func(previous int) { setting.Agent.MaxConcurrentSessions = previous }(setting.Agent.MaxConcurrentSessions)
 
 	cases := []struct {

@@ -10,7 +10,6 @@ import (
 
 	agent_model "gitea.dev/models/agent"
 	"gitea.dev/models/db"
-	"gitea.dev/models/unittest"
 	"gitea.dev/modules/timeutil"
 
 	"github.com/stretchr/testify/assert"
@@ -30,7 +29,7 @@ func modelStat(stats *RunStats, model string) *RunStatModel {
 // and the wait took, and what came of what a reader was asked. A run still going is counted as
 // going, not as one that answered.
 func TestRunStatsAddUpTheRuns(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	// an hour ago, so "everything" and "today" read differently

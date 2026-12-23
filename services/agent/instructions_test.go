@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	agent_model "gitea.dev/models/agent"
-	"gitea.dev/models/unittest"
 	"gitea.dev/modules/setting"
 
 	"github.com/stretchr/testify/assert"
@@ -19,7 +18,7 @@ import (
 // instance names is quoted into the prompt, a file that is not there says nothing, and a session
 // that is not bound to a repository reads none of it.
 func TestRepositoryInstructionsReachThePrompt(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	repository := &agent_model.Conversation{Kind: agent_model.ConversationKindRepository, RepoID: 1}
 
@@ -48,7 +47,7 @@ func TestRepositoryInstructionsReachThePrompt(t *testing.T) {
 
 // What a repository says stands in the system prompt of a run, before its history.
 func TestRepositoryInstructionsArePartOfTheSystemPrompt(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	original := setting.Agent.Instructions
 	t.Cleanup(func() { setting.Agent.Instructions = original })
 	setting.Agent.Instructions = []string{"README.md"}

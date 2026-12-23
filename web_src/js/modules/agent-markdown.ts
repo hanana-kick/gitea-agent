@@ -6,6 +6,8 @@
 // The answer the server renders when the run is over is what the reader keeps: this is what they
 // read while it is being written, so it covers what an answer is written with and no more.
 
+import {html, htmlEscape, htmlRaw} from '../utils/html.ts';
+
 const fencePattern = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const headingPattern = /^(#{1,6})\s+(.*)$/;
 const listPattern = /^\s*([-*+]|\d+[.)])\s+/;
@@ -47,11 +49,11 @@ export class StreamedAnswer {
   private draw(): void {
     const done = finishedUpTo(this.raw, this.rendered);
     if (done > this.rendered) {
-      const html = renderBlocks(this.raw.slice(this.rendered, done));
-      if (html) {
+      const rendered = renderBlocks(this.raw.slice(this.rendered, done));
+      if (rendered) {
         const block = document.createElement('div');
         block.className = 'agent-markdown-block markup';
-        block.innerHTML = html;
+        block.innerHTML = rendered;
         this.el.append(block);
       }
       this.rendered = done;
@@ -113,25 +115,22 @@ function finishedUpTo(raw: string, from: number): number {
   return writing ? blockStart : offset;
 }
 
-const escapeHtml = (text: string): string =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-
 // inline renders what one line of an answer is written with. The text is escaped first, so an
 // answer is read as text wherever it came from: a link is followed only where a browser may go.
 function inline(text: string): string {
-  let html = escapeHtml(text);
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/(^|\W)\*([^*\n]+)\*(?=\W|$)/g, '$1<em>$2</em>');
-  html = html.replace(/(^|\W)_([^_\n]+)_(?=\W|$)/g, '$1<em>$2</em>');
-  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label: string, href: string) => {
-    const url = /^(https?:|mailto:|\/|#)/i.test(href.trim()) ? escapeHtml(href.trim()) : '';
-    return url ? `<a href="${url}" rel="nofollow noopener">${label}</a>` : label;
+  let output = htmlEscape(text);
+  output = output.replace(/`([^`]+)`/g, (_match, code: string) => html`<code>${htmlRaw(code)}</code>`);
+  output = output.replace(/\*\*([^*]+)\*\*/g, (_match, strong: string) => html`<strong>${htmlRaw(strong)}</strong>`);
+  output = output.replace(/(^|\W)\*([^*\n]+)\*(?=\W|$)/g, (_match, before: string, em: string) => html`${htmlRaw(before)}<em>${htmlRaw(em)}</em>`);
+  output = output.replace(/(^|\W)_([^_\n]+)_(?=\W|$)/g, (_match, before: string, em: string) => html`${htmlRaw(before)}<em>${htmlRaw(em)}</em>`);
+  output = output.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label: string, href: string) => {
+    const url = /^(https?:|mailto:|\/|#)/i.test(href.trim()) ? href.trim() : '';
+    return url ? html`<a href="${url}" rel="nofollow noopener">${htmlRaw(label)}</a>` : label;
   });
-  html = html.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_match, before: string, url: string) => {
-    return `${before}<a href="${escapeHtml(url)}" rel="nofollow noopener">${url}</a>`;
+  output = output.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_match, before: string, url: string) => {
+    return html`${before}<a href="${url}" rel="nofollow noopener">${htmlRaw(url)}</a>`;
   });
-  return html;
+  return output;
 }
 
 /** renderBlocks renders markdown as HTML, one block at a time, with no HTML of its own. */
@@ -158,20 +157,20 @@ export function renderBlocks(text: string): string {
         i++;
       }
       i++; // the closing fence, or the end of what has arrived
-      const attribute = language ? ` class="language-${escapeHtml(language)}"` : '';
-      out.push(`<pre><code${attribute}>${escapeHtml(body.join('\n'))}</code></pre>`);
+      const attribute = language ? html` class="language-${language}"` : '';
+      out.push(html`<pre><code${htmlRaw(attribute)}>${body.join('\n')}</code></pre>`);
       continue;
     }
 
     const heading = headingPattern.exec(line);
     if (heading) {
       const level = heading[1].length;
-      out.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+      out.push(html`<h${level}>${htmlRaw(inline(heading[2]))}</h${level}>`);
       i++;
       continue;
     }
     if (rulePattern.test(line)) {
-      out.push('<hr>');
+      out.push(html`<hr>`);
       i++;
       continue;
     }
@@ -182,7 +181,7 @@ export function renderBlocks(text: string): string {
         quoted.push(lines[i].replace(quotePattern, ''));
         i++;
       }
-      out.push(`<blockquote>${quoted.map(inline).join('<br>')}</blockquote>`);
+      out.push(html`<blockquote>${htmlRaw(quoted.map(inline).join(html`<br>`))}</blockquote>`);
       continue;
     }
 
@@ -197,7 +196,7 @@ export function renderBlocks(text: string): string {
         i++;
       }
       const tag = ordered ? 'ol' : 'ul';
-      out.push(`<${tag}>${items.map((entry) => `<li>${inline(entry)}</li>`).join('')}</${tag}>`);
+      out.push(html`<${tag}>${htmlRaw(items.map((entry) => html`<li>${htmlRaw(inline(entry))}</li>`).join(''))}</${tag}>`);
       continue;
     }
 
@@ -206,7 +205,7 @@ export function renderBlocks(text: string): string {
       paragraph.push(lines[i]);
       i++;
     }
-    out.push(`<p>${paragraph.map(inline).join('<br>')}</p>`);
+    out.push(html`<p>${htmlRaw(paragraph.map(inline).join(html`<br>`))}</p>`);
   }
   return out.join('');
 }

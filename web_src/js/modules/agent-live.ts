@@ -2,6 +2,7 @@
 // page asks for it and handed back while the page is hidden, plus the mark a session card
 // wears while its conversation is answering.
 import {createElementFromHTML} from '../utils/dom.ts';
+import {html} from '../utils/html.ts';
 
 export type AgentAttachment = {id: number, name: string, sizeText: string, url: string, isPicture: boolean};
 export type AgentMessage = {id: number, role: string, roleLabel: string, content: string, html: string, timeHTML: string, reasoning?: string, attachments?: AgentAttachment[], tool?: {name: string, args: string, result: string}};
@@ -131,7 +132,7 @@ export function markSessionBusy(conversationID: string, busy: boolean, label: st
     return;
   }
   if (existing) return;
-  const dot = createElementFromHTML(`<span class="agent-chat-card-busy" data-tooltip-content="${label}"><i></i><i></i><i></i></span>`);
+  const dot = createElementFromHTML(html`<span class="agent-chat-card-busy" data-tooltip-content="${label}"><i></i><i></i><i></i></span>`);
   (card.querySelector('.agent-chat-card-main') ?? card).append(dot);
 }
 

@@ -21,7 +21,7 @@ import (
 // A call is answered once: a second reader — or the same one a second time — is told that the
 // decision is already in, and the decision that stands is the first one.
 func TestApprovalOfACallAlreadyAnsweredIsRefused(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	reader := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
@@ -47,7 +47,7 @@ func TestApprovalOfACallAlreadyAnsweredIsRefused(t *testing.T) {
 // A call the reader cannot even see is not answered either: an approval of another session is
 // not reachable through this one.
 func TestApprovalOfACallOfAnotherSessionIsRefused(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	reader := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
@@ -73,7 +73,7 @@ func TestApprovalOfACallOfAnotherSessionIsRefused(t *testing.T) {
 // Only the person whose question started the run may answer for it; anyone else is refused and
 // the call keeps waiting for the one who may answer.
 func TestApprovalBySomeoneOtherThanTheRunsOwnerIsRefused(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
@@ -107,7 +107,7 @@ func TestApprovalBySomeoneOtherThanTheRunsOwnerIsRefused(t *testing.T) {
 // A run that belongs to nobody — UserID 0 — has no owner to guard it, so any reader may answer
 // it. This is the behavior of the `run.UserID != 0 &&` guard, pinned here.
 func TestApprovalOfARunWithNoOwnerAcceptsAnyDecider(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	decider := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 1})
@@ -201,7 +201,7 @@ func TestApprovalOfAToolSwitchedOffAfterTheCallDoesNotRunIt(t *testing.T) {
 
 // The calls a session is waiting on are the pending ones, oldest first, and only its own.
 func TestPendingApprovalsListOnlyTheWaitingCallsOfASessionInIdOrder(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	insert := func(conversationID int64, tool, status string) *agent_model.ToolApproval {

@@ -34,7 +34,7 @@ func TestAPIKeyValueDecryptsStoredSecret(t *testing.T) {
 // The model a role answers with has to be one that exists: a role left naming a deleted provider
 // fails at the next run, and nothing on the settings page shows that it will.
 func TestDeletingAModelForgetsTheRolesAndMembershipsThatNamedIt(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 

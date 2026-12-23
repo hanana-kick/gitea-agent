@@ -94,7 +94,7 @@ type groupRouteFixture struct {
 
 func newGroupRouteFixture(t *testing.T) *groupRouteFixture {
 	t.Helper()
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	owner := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
 	key, err := CreateAPIKey(ctx, owner.ID, "group-routing-"+t.Name(), "sk-test")

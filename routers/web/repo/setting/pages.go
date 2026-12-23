@@ -25,17 +25,17 @@ const tplPages templates.TplName = "repo/settings/pages"
 func PagesSettings(ctx *context.Context) {
 	pages, has, err := repo_model.GetPages(ctx, ctx.Repo.Repository.ID)
 	if err != nil {
-		ctx.ServerError("GetPages", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	deployments, err := repo_model.ListPagesDeployments(ctx, ctx.Repo.Repository.ID, repo_service.PagesDeploymentLimit)
 	if err != nil {
-		ctx.ServerError("ListPagesDeployments", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	artifacts, err := repo_service.FindPagesArtifacts(ctx, ctx.Repo.Repository.ID, repo_service.PagesDeploymentLimit)
 	if err != nil {
-		ctx.ServerError("FindPagesArtifacts", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 
@@ -57,7 +57,7 @@ func PagesSettings(ctx *context.Context) {
 	}
 	runs, err := actions_model.GetRunsByRepoAndID(ctx, ctx.Repo.Repository.ID, runIDs)
 	if err != nil {
-		ctx.ServerError("GetRunsByRepoAndID", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	runsByID := make(map[int64]*actions_model.ActionRun, len(runs))
@@ -132,7 +132,7 @@ func PagesDeploy(ctx *context.Context) {
 
 	pages, has, err := repo_model.GetPages(ctx, repo.ID)
 	if err != nil {
-		ctx.ServerError("GetPages", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	if !has || pages.Source != repo_model.PagesSourceActions {
@@ -149,7 +149,7 @@ func PagesDeploy(ctx *context.Context) {
 	var run *actions_model.ActionRun
 	if artifact.RunID > 0 {
 		if run, err = actions_model.GetRunByRepoAndID(ctx, repo.ID, artifact.RunID); err != nil {
-			ctx.ServerError("GetRunByRepoAndID", err)
+			ctx.ServerErrorAuto(err)
 			return
 		}
 	}
@@ -165,7 +165,7 @@ func PagesDeploy(ctx *context.Context) {
 // PagesUnpublish removes what the repository published.
 func PagesUnpublish(ctx *context.Context) {
 	if err := repo_service.RemovePages(ctx, ctx.Repo.Repository); err != nil {
-		ctx.ServerError("RemovePages", err)
+		ctx.ServerErrorAuto(err)
 		return
 	}
 	ctx.Flash.Success(ctx.Tr("repo.settings.pages_unpublished"))

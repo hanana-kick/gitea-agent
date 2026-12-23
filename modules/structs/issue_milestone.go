@@ -9,7 +9,7 @@ import (
 	"gitea.dev/modules/optional"
 )
 
-// Milestone milestone is a collection of issues on one repository
+// Milestone is a collection of issues on one repository
 type Milestone struct {
 	// ID is the unique identifier for the milestone
 	ID int64 `json:"id"`
@@ -41,7 +41,7 @@ type CreateMilestoneOption struct {
 	Description string `json:"description"`
 	// swagger:strfmt date-time
 	// Deadline is the due date for the milestone
-	Deadline *time.Time `json:"due_on"`
+	Deadline optional.Option[*string] `json:"due_on,omitzero"`
 	// enum: ["open","closed"]
 	// State indicates the initial state of the milestone
 	State string `json:"state"`

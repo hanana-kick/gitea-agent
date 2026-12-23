@@ -24,7 +24,7 @@ import (
 // chat ones. A model offered to a decision role is one of them, so the fetch asks for both listings
 // and keeps which is which.
 func TestFetchModelsKeepsWhatServesDecisions(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 
 	asked := make([]string, 0, 4)

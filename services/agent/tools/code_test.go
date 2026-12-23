@@ -5,12 +5,12 @@ package tools
 
 import (
 	"context"
-	"html/template"
 	"testing"
 
 	agent_model "gitea.dev/models/agent"
 	"gitea.dev/models/unittest"
 	user_model "gitea.dev/models/user"
+	code_indexer "gitea.dev/modules/indexer/code"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,13 +84,20 @@ func TestSearchCodeReadsTheFilesWhenNoIndexAnswers(t *testing.T) {
 	assert.Contains(t, found, "README.md:3:", "the line the word is on is not named")
 	assert.Contains(t, found, "Description for repo1")
 
+	inFile, err := searchCodeTool{}.Run(ctx, owner, session, `{"keyword":"description","path":"README.md"}`)
+	require.NoError(t, err)
+	assert.Contains(t, inFile, "README.md:3:")
+
 	nothing, err := searchCodeTool{}.Run(ctx, owner, session, `{"keyword":"surely-not-in-this-fixture"}`)
 	require.NoError(t, err)
 	assert.Contains(t, nothing, "Nothing in")
 }
 
-// What an index marks a match with is markup, and the model is handed the line itself.
-func TestSearchLineTextDropsTheIndexMarkup(t *testing.T) {
-	assert.Equal(t, "const drift = 1800", searchLineText(template.HTML(`const <span class="ui label">drift</span> = 1800`)))
-	assert.Equal(t, "a < b > c", searchLineText(template.HTML("a &lt; b &gt; c")))
+// A line is named once however often it matches, and a file found by its name alone is still named.
+func TestMatchedLinesNamesEachLineOnce(t *testing.T) {
+	result := &code_indexer.Result{Filename: "a.go", Content: "x\n  drift = drift\n\ndrift", ContentMatches: []code_indexer.MatchRange{
+		{Start: 4, End: 9}, {Start: 12, End: 17}, {Start: 19, End: 24},
+	}}
+	assert.Equal(t, []string{"a.go:2: drift = drift", "a.go:4: drift"}, matchedLines(result))
+	assert.Equal(t, []string{"drift.go"}, matchedLines(&code_indexer.Result{Filename: "drift.go"}))
 }

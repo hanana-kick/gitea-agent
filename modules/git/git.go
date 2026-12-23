@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"gitea.dev/modules/cache"
@@ -24,18 +23,12 @@ import (
 	"github.com/hashicorp/go-version"
 )
 
-const RequiredVersion = "2.25.0" // the minimum Git version required
+const RequiredVersion = "2.43.0" // the minimum Git version required
 
 type Features struct {
 	gitVersion *version.Version
 
-	UsingGogit                 bool
-	SupportProcReceive         bool           // >= 2.29
-	SupportHashSha256          bool           // >= 2.42, SHA-256 repositories no longer an ‘experimental curiosity’
-	SupportedObjectFormats     []ObjectFormat // sha1, sha256
-	SupportCheckAttrOnBare     bool           // >= 2.40
-	SupportCatFileBatchCommand bool           // >= 2.36, support `git cat-file --batch-command`
-	SupportGitMergeTree        bool           // >= 2.40 // we also need "--merge-base"
+	SupportedObjectFormats []ObjectFormat // sha1, sha256
 }
 
 type GlobalConfigStruct struct {
@@ -79,16 +72,8 @@ func loadGitVersionFeatures() (*Features, error) {
 		return nil, fmt.Errorf(`failed to parse output of command "git version": %w`, err)
 	}
 
-	features := &Features{gitVersion: ver, UsingGogit: isGogit}
-	features.SupportProcReceive = features.CheckVersionAtLeast("2.29")
-	features.SupportHashSha256 = features.CheckVersionAtLeast("2.42") && !isGogit
-	features.SupportedObjectFormats = []ObjectFormat{Sha1ObjectFormat}
-	if features.SupportHashSha256 {
-		features.SupportedObjectFormats = append(features.SupportedObjectFormats, Sha256ObjectFormat)
-	}
-	features.SupportCheckAttrOnBare = features.CheckVersionAtLeast("2.40")
-	features.SupportCatFileBatchCommand = features.CheckVersionAtLeast("2.36")
-	features.SupportGitMergeTree = features.CheckVersionAtLeast("2.40") // we also need "--merge-base"
+	features := &Features{gitVersion: ver}
+	features.SupportedObjectFormats = []ObjectFormat{Sha1ObjectFormat, Sha256ObjectFormat}
 	return features, nil
 }
 
@@ -133,16 +118,8 @@ func checkGitVersionCompatibility(gitVer *version.Version) error {
 func ensureGitVersion() error {
 	if !DefaultFeatures().CheckVersionAtLeast(RequiredVersion) {
 		moreHint := "get git: https://git-scm.com/downloads"
-		if runtime.GOOS == "linux" {
-			// there are a lot of CentOS/RHEL users using old git, so we add a special hint for them
-			if _, err := os.Stat("/etc/redhat-release"); err == nil {
-				// ius.io is the recommended official(git-scm.com) method to install git
-				moreHint = "get git: https://git-scm.com/downloads/linux and https://ius.io"
-			}
-		}
 		return fmt.Errorf("installed git version %q is not supported, Gitea requires git version >= %q, %s", DefaultFeatures().gitVersion.Original(), RequiredVersion, moreHint)
 	}
-
 	if err := checkGitVersionCompatibility(DefaultFeatures().gitVersion); err != nil {
 		return fmt.Errorf("installed git version %s has a known compatibility issue with Gitea: %w, please upgrade (or downgrade) git", DefaultFeatures().gitVersion.String(), err)
 	}
@@ -175,7 +152,7 @@ func InitSimple() error {
 
 	// when git works with gnupg (commit signing), there should be a stable home for gnupg commands
 	if _, ok := os.LookupEnv("GNUPGHOME"); !ok {
-		_ = os.Setenv("GNUPGHOME", filepath.Join(gitcmd.HomeDir(), ".gnupg"))
+		_ = os.Setenv("GNUPGHOME", defaultGnupgHome())
 	}
 	return nil
 }
@@ -185,6 +162,12 @@ func InitSimple() error {
 func InitFull() (err error) {
 	if err = InitSimple(); err != nil {
 		return err
+	}
+	// remove keyboxd's stale lock, gpg times out on it after a hostname change, like on container restarts
+	gnupgHome := filepath.Join(gitcmd.HomeDir(), ".gnupg")
+	switch os.Getenv("GNUPGHOME") {
+	case defaultGnupgHome(), gnupgHome:
+		_ = os.Remove(filepath.Join(gnupgHome, "public-keys.d", "pubring.db.lock"))
 	}
 	return syncGitConfig(context.Background())
 }
@@ -212,8 +195,4 @@ func runGitTests(m interface{ Run() int }) int {
 
 func LockConfigAndDo(ctx context.Context, repo RepositoryFacade, fn func(ctx context.Context) error) error {
 	return globallock.LockAndDo(ctx, "repo-config:"+repo.GitRepoManagedID(), fn)
-}
-
-func LockWriteAndDo(ctx context.Context, repo RepositoryFacade, fn func(ctx context.Context) error) error {
-	return globallock.LockAndDo(ctx, "repo-write:"+repo.GitRepoManagedID(), fn)
 }

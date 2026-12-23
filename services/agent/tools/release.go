@@ -141,7 +141,7 @@ func (createReleaseTool) create(ctx context.Context, doer *user_model.User, sess
 		IsDraft:      params.Draft,
 		IsPrerelease: params.Prerelease,
 	}
-	if err := release_service.CreateRelease(ctx, gitRepo, release, nil, ""); err != nil {
+	if err := release_service.CreateRelease(ctx, gitRepo, release, nil, "", ""); err != nil {
 		switch {
 		case release_service.IsErrTagAlreadyExists(err), repo_model.IsErrReleaseAlreadyExist(err):
 			return fmt.Sprintf("%s already has a release or tag named %s: choose the next version, and read the last one with gitea_list_releases.",

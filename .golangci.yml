@@ -206,3 +206,4 @@ formatters:
 
 run:
   timeout: 10m
+  allow-parallel-runners: true

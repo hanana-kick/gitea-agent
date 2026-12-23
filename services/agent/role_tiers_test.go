@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	agent_model "gitea.dev/models/agent"
-	"gitea.dev/models/unittest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +17,7 @@ import (
 // a cheap model for the small jobs, a strong one for the work, and may name a decision model for
 // what a person would otherwise be asked.
 func TestAssignRolesSplitsTheRolesByClassAndTier(t *testing.T) {
-	require.NoError(t, unittest.PrepareTestDatabase())
+	require.NoError(t, prepareTestDatabase())
 	ctx := context.Background()
 	models := RoleModels{
 		Cheap: "provider:1/cheap-model", Strong: "provider:2/strong-model",
