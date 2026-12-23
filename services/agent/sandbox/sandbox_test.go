@@ -4,7 +4,6 @@
 package sandbox
 
 import (
-	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -74,23 +73,24 @@ func TestCommandLineHoldsACommandIn(t *testing.T) {
 	assert.Contains(t, strings.Join(commandLine("n", "1000:1000", "/tmp/d", "true"), " "), "--network bridge")
 }
 
-// What a command writes is kept to what a model reads, and the rest is said rather than dropped
-// without a word.
-func TestOutputIsCappedAndSaidSo(t *testing.T) {
-	sink := &limitedWriter{buffer: new(bytes.Buffer), limit: 16}
-	written, err := sink.Write([]byte("0123456789abcdefghij"))
-	require.NoError(t, err)
-	assert.Equal(t, 20, written, "a writer that takes less than it is given looks like a short write")
-
+// What a command writes is kept to what a model reads: how it began and how it ended, which is where
+// a failure is summed up, with what was left out said in between.
+func TestOutputKeepsTheBeginningAndTheEnd(t *testing.T) {
+	sink := &limitedWriter{limit: 16}
+	for _, part := range []string{"01", "23456789", "abcdefghijklmnopq", "FAILED"} {
+		written, err := sink.Write([]byte(part))
+		require.NoError(t, err)
+		assert.Equal(t, len(part), written, "a writer that takes less than it is given looks like a short write")
+	}
 	text := sink.Text()
-	assert.True(t, strings.HasPrefix(text, "0123456789abcdef"), text)
-	assert.Contains(t, text, "wrote more than this run reads")
+	assert.True(t, strings.HasPrefix(text, "0123\n"), text)
+	assert.True(t, strings.HasSuffix(text, "\nlmnopqFAILED"), text)
+	assert.Contains(t, text, "17 bytes left out")
 
-	small := &limitedWriter{buffer: new(bytes.Buffer), limit: 64}
-	_, err = small.Write([]byte("done"))
+	small := &limitedWriter{limit: 64}
+	_, err := small.Write([]byte("all of it, 전부\n"))
 	require.NoError(t, err)
-	assert.Equal(t, "done", small.Text())
-	assert.NotContains(t, small.Text(), "more than")
+	assert.Equal(t, "all of it, 전부", small.Text())
 }
 
 // The output limit is what makes a build log readable, so it is a size a model can work with.

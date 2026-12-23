@@ -316,6 +316,9 @@ func TestEngineStopsAModelThatOnlyCallsTools(t *testing.T) {
 		{"name": "gitea_read_file", "arguments": `{"path":"README.md"}`},
 	})
 	conversation, user := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
+	const rounds = 3
+	defer func(previous int) { setting.Agent.MaxToolRounds = previous }(setting.Agent.MaxToolRounds)
+	setting.Agent.MaxToolRounds = rounds
 
 	run := runTurn(t, conversation, user, "keep reading")
 	// the last round is asked without tools, so a model with nothing to say still ends the run
@@ -323,14 +326,47 @@ func TestEngineStopsAModelThatOnlyCallsTools(t *testing.T) {
 	assert.Equal(t, "I could not settle on an answer", messagesOf(t, conversation.ID)[len(messagesOf(t, conversation.ID))-1].Content)
 
 	// and it does not call forever: the tools are asked for a bounded number of times
-	assert.LessOrEqual(t, len(model.requestsMade()), engineToolRounds)
+	assert.LessOrEqual(t, len(model.requestsMade()), rounds+1)
 	reads := 0
 	for _, message := range messagesOf(t, conversation.ID) {
 		if message.Role == agent_model.MessageRoleTool {
 			reads++
 		}
 	}
-	assert.Equal(t, engineToolRounds-1, reads, "one round goes without tools, so it cannot call")
+	assert.Equal(t, rounds, reads, "the last round goes without tools, so it cannot call")
+}
+
+// A run that used many tools is still handed the request it answers, and so is the review of its
+// calls: what the tools wrote into the transcript does not count against either.
+func TestManyToolCallsLeaveTheRequestInThePrompt(t *testing.T) {
+	require.NoError(t, prepareTestDatabase())
+	ctx := context.Background()
+	conversation, err := CreateConversation(ctx, agent_model.ConversationKindRepository, 2, 1, "long work")
+	require.NoError(t, err)
+	_, err = AppendMessage(ctx, conversation.ID, agent_model.MessageRoleUser, "fix the build", "")
+	require.NoError(t, err)
+	for range engineHistoryLimit + 1 {
+		_, err = AppendMessage(ctx, conversation.ID, agent_model.MessageRoleTool, "gitea_read_file\nx", "")
+		require.NoError(t, err)
+	}
+	history, err := listSpokenMessages(ctx, conversation.ID, engineHistoryLimit)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	assert.Equal(t, "fix the build", history[0].Content)
+}
+
+// A run that is almost out of time is asked to answer, so its work does not end in a timeout.
+func TestARunOutOfTimeAnswersWithoutTools(t *testing.T) {
+	model := newScriptedModel(t, "gitea_read_file", `{"path":"README.md"}`, "this is what I have")
+	conversation, user := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), engineAnswerReserve/2)
+	defer cancel()
+
+	result, err := engine.answer(ctx, conversation, &agent_model.Run{ConversationID: conversation.ID, UserID: user.ID})
+	require.NoError(t, err)
+	assert.Equal(t, "this is what I have", result.Content)
+	require.Len(t, model.requestsMade(), 1)
+	assert.Empty(t, model.requestsMade()[0].Tools)
 }
 
 // streamedCall writes one message's worth of calls as a gateway streams them: each piece

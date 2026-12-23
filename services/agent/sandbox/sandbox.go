@@ -8,7 +8,6 @@
 package sandbox
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -90,7 +89,7 @@ func Run(ctx context.Context, runtime string, work *Work, command string) (strin
 	}
 	cmd.WaitDelay = 10 * time.Second
 
-	sink := &limitedWriter{buffer: new(bytes.Buffer), limit: outputLimit}
+	sink := &limitedWriter{limit: outputLimit}
 	cmd.Stdout = sink
 	cmd.Stderr = sink
 	err = cmd.Run()
@@ -149,43 +148,39 @@ func commandLine(name, user, dir, command string) []string {
 	}
 }
 
-// limitedWriter keeps the beginning of what a command wrote: enough for a model to act on, and
-// not a build log of its own.
+// limitedWriter keeps the beginning and the end of what a command wrote: the end is where a build
+// or a test says what failed, and the beginning is often the first error.
 type limitedWriter struct {
-	mu     sync.Mutex
-	buffer *bytes.Buffer
-	limit  int
-	over   bool
+	mu    sync.Mutex
+	limit int
+	head  []byte // a quarter of the limit
+	tail  []byte // the newest of the rest
+	left  int    // bytes dropped between the two
 }
 
 func (w *limitedWriter) Write(data []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	// what is dropped is still taken, or the command that wrote it reads as a short write
 	taken := len(data)
-	room := w.limit - w.buffer.Len()
-	switch {
-	case room <= 0:
-		w.over = true
-	case len(data) > room:
-		w.over = true
-		data = data[:room]
-		fallthrough
-	default:
-		if _, err := w.buffer.Write(data); err != nil {
-			return 0, err
-		}
+	room := min(w.limit/4-len(w.head), len(data))
+	w.head = append(w.head, data[:room]...)
+	w.tail = append(w.tail, data[room:]...)
+	if over := len(w.tail) - (w.limit - w.limit/4); over > 0 {
+		w.left += over
+		w.tail = append(w.tail[:0], w.tail[over:]...)
 	}
 	return taken, nil
 }
 
-// Text is what the model reads: what the command wrote, and that there is more of it when there is.
+// Text is what the model reads: what the command wrote, and where something was left out of it.
 func (w *limitedWriter) Text() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	text := strings.TrimRight(w.buffer.String(), "\n")
-	if w.over {
-		text += "\n… (the command wrote more than this run reads)"
+	text := string(w.head) + string(w.tail)
+	if w.left > 0 {
+		text = strings.ToValidUTF8(string(w.head), "") +
+			fmt.Sprintf("\n… (%d bytes left out here: the command wrote more than this run reads)\n", w.left) +
+			strings.ToValidUTF8(string(w.tail), "")
 	}
-	return text
+	return strings.TrimRight(text, "\n")
 }

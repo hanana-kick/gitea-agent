@@ -33,6 +33,8 @@ type mcpServerRow struct {
 	Enabled     bool
 	ToolPrefix  string
 	Created     string
+	// Error is why its tools could not be read the last time a run or an administrator asked
+	Error string
 }
 
 // MCPServers renders the servers an instance's agent may call.
@@ -52,13 +54,17 @@ func MCPServers(ctx *context.Context) {
 	}
 	rows := make([]*mcpServerRow, 0, len(servers))
 	for _, server := range servers {
-		rows = append(rows, &mcpServerRow{
+		row := &mcpServerRow{
 			ID: server.ID, Name: server.Name, Slug: server.Slug, URL: server.URL,
 			Description: server.Description, HasToken: server.TokenEnc != "",
 			ReadOnly: server.ReadOnly, Enabled: server.Enabled,
 			ToolPrefix: agent_mcp.ToolName(server.Slug, ""),
 			Created:    server.CreatedUnix.AsTime().Format("2006-01-02"),
-		})
+		}
+		if err := agent_mcp.LastError(server); err != nil {
+			row.Error = err.Error()
+		}
+		rows = append(rows, row)
 	}
 	ctx.Data["Servers"] = rows
 	ctx.Data["Total"] = total

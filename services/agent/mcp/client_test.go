@@ -24,6 +24,8 @@ type stubServer struct {
 	asked    []string
 	streamed bool // answer with a stream instead of a document, which a server may do
 	wants    string
+	padding  int  // how much longer the description of a tool is made
+	down     bool // answer nothing but an error
 }
 
 func (s *stubServer) start() *httptest.Server {
@@ -45,6 +47,10 @@ func (s *stubServer) start() *httptest.Server {
 			return
 		}
 		s.asked = append(s.asked, request.Method)
+		if s.down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 
 		switch request.Method {
@@ -61,7 +67,7 @@ func (s *stubServer) start() *httptest.Server {
 			assert.Equal(s.t, ProtocolVersion, r.Header.Get("MCP-Protocol-Version"))
 			s.write(w, request.ID, map[string]any{"tools": []map[string]any{
 				{
-					"name": "echo", "title": "Echo", "description": "Answers what it is given",
+					"name": "echo", "title": "Echo", "description": "Answers what it is given" + strings.Repeat(".", s.padding),
 					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}}},
 				},
 				{"name": "fail", "description": "Always fails"},

@@ -305,6 +305,20 @@ func ListMessages(ctx context.Context, conversationID int64, limit int) ([]*agen
 	return messages, nil
 }
 
+// listSpokenMessages returns the newest messages the user and the agent wrote, oldest first: a run
+// that used many tools must not push the request it answers out of its own prompt.
+func listSpokenMessages(ctx context.Context, conversationID int64, limit int) ([]*agent_model.Message, error) {
+	messages := make([]*agent_model.Message, 0, limit)
+	if err := db.GetEngine(ctx).
+		Where("conversation_id = ?", conversationID).
+		In("role", agent_model.MessageRoleUser, agent_model.MessageRoleAssistant).
+		OrderBy("id DESC").Limit(limit).Find(&messages); err != nil {
+		return nil, err
+	}
+	slices.Reverse(messages)
+	return messages, nil
+}
+
 // ListMessagesBefore returns one page of older messages, oldest first.
 func ListMessagesBefore(ctx context.Context, conversationID, beforeID int64, limit int) ([]*agent_model.Message, error) {
 	messages := make([]*agent_model.Message, 0, limit)

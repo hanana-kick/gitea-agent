@@ -24,6 +24,9 @@ var Agent struct {
 	// MaxConcurrentSessions is how many sessions the agent answers at once. A request that
 	// arrives while that many are working waits in the queue, and says so. Zero uses the default.
 	MaxConcurrentSessions int
+	// MaxToolRounds is how many times one answer may stop to call tools before it has to answer with
+	// what it has. Zero uses the default.
+	MaxToolRounds int
 	// PriorityKinds names the session kinds that go ahead of the queue, so the instance keeps
 	// looking after itself while readers wait. Empty uses the default.
 	PriorityKinds []string
@@ -72,6 +75,10 @@ const DefaultMentionsPerMinute = 6
 // does not say otherwise.
 const DefaultMaxConcurrentSessions = 4
 
+// DefaultMaxToolRounds is how many times one answer may stop to call tools when the instance does
+// not say otherwise: enough to read, change, test and open a pull request.
+const DefaultMaxToolRounds = 20
+
 // DefaultPriorityKinds is which session kinds go ahead of the queue when the instance does not
 // say otherwise: the always-on session, which an instance under load must not starve.
 var DefaultPriorityKinds = []string{"resident"}
@@ -100,6 +107,10 @@ func loadAgentFrom(cfg ConfigProvider) {
 	}
 	if Agent.MaxConcurrentSessions > 1 {
 		log.Info("Agent: %d sessions are answered at once, the rest wait in the queue", Agent.MaxConcurrentSessions)
+	}
+	Agent.MaxToolRounds = section.Key("MAX_TOOL_ROUNDS").MustInt(DefaultMaxToolRounds)
+	if Agent.MaxToolRounds <= 0 {
+		Agent.MaxToolRounds = DefaultMaxToolRounds
 	}
 	Agent.PriorityKinds = make([]string, 0, 2)
 	for kind := range strings.SplitSeq(section.Key("PRIORITY_KINDS").MustString(strings.Join(DefaultPriorityKinds, ",")), ",") {

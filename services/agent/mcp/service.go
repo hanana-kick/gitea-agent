@@ -13,7 +13,6 @@ import (
 	"gitea.dev/models/db"
 	"gitea.dev/modules/secret"
 	"gitea.dev/modules/setting"
-	"gitea.dev/modules/timeutil"
 )
 
 // ServerOptions is what an administrator edits of a server.
@@ -106,23 +105,7 @@ func ServerTools(ctx context.Context, id int64) ([]Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	client, err := clientFor(server)
-	if err != nil {
-		return nil, err
-	}
-	readCtx, cancel := context.WithTimeout(ctx, requestLimit)
-	defer cancel()
-	if err := client.Initialize(readCtx); err != nil {
-		return nil, err
-	}
-	tools, err := client.ListTools(readCtx)
-	if err != nil {
-		return nil, err
-	}
-	cacheMu.Lock()
-	cache[toolsKey{serverID: server.ID, url: server.URL}] = cachedTools{tools: tools, at: timeutil.TimeStampNow().AsTime()}
-	cacheMu.Unlock()
-	return tools, nil
+	return readTools(ctx, server)
 }
 
 // buildServer validates what an administrator submitted and returns the row to store.

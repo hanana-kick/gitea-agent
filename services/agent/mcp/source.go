@@ -13,6 +13,7 @@ import (
 	agent_model "gitea.dev/models/agent"
 	"gitea.dev/models/db"
 	user_model "gitea.dev/models/user"
+	"gitea.dev/modules/log"
 	"gitea.dev/modules/secret"
 	"gitea.dev/modules/setting"
 	agent_tools "gitea.dev/services/agent/tools"
@@ -42,6 +43,7 @@ type toolsKey struct {
 
 type cachedTools struct {
 	tools []Tool
+	err   error // why the server could not be read
 	at    time.Time
 }
 
@@ -78,7 +80,7 @@ func (Source) ListTools(ctx context.Context, session agent_tools.Session) ([]age
 	for _, server := range servers {
 		offered, err := toolsOf(ctx, server)
 		if err != nil {
-			// a server that cannot be reached leaves the run with the tools it has
+			// a server that cannot be read leaves the run with the tools it has, and was logged
 			continue
 		}
 		for _, tool := range offered {
@@ -132,9 +134,35 @@ func toolsOf(ctx context.Context, server *agent_model.MCPServer) ([]Tool, error)
 	entry, ok := cache[key]
 	cacheMu.Unlock()
 	if ok && time.Since(entry.at) < cacheLife {
-		return entry.tools, nil
+		return entry.tools, entry.err
 	}
+	return readTools(ctx, server)
+}
 
+// readTools asks a server what it offers and keeps the answer. A failure is kept as well: a run asks
+// every round, and must not wait for a server that is down each time.
+func readTools(ctx context.Context, server *agent_model.MCPServer) ([]Tool, error) {
+	tools, err := askForTools(ctx, server)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err // the caller gave up, which says nothing about the server
+		}
+		log.Error("Agent MCP: the tools of server %q cannot be read: %v", server.Name, err)
+	}
+	cacheMu.Lock()
+	cache[toolsKey{serverID: server.ID, url: server.URL}] = cachedTools{tools: tools, err: err, at: time.Now()}
+	cacheMu.Unlock()
+	return tools, err
+}
+
+// LastError is why a server could not be read the last time it was asked, or nil.
+func LastError(server *agent_model.MCPServer) error {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	return cache[toolsKey{serverID: server.ID, url: server.URL}].err
+}
+
+func askForTools(ctx context.Context, server *agent_model.MCPServer) ([]Tool, error) {
 	client, err := clientFor(server)
 	if err != nil {
 		return nil, err
@@ -144,14 +172,7 @@ func toolsOf(ctx context.Context, server *agent_model.MCPServer) ([]Tool, error)
 	if err := client.Initialize(readCtx); err != nil {
 		return nil, err
 	}
-	tools, err := client.ListTools(readCtx)
-	if err != nil {
-		return nil, err
-	}
-	cacheMu.Lock()
-	cache[key] = cachedTools{tools: tools, at: time.Now()}
-	cacheMu.Unlock()
-	return tools, nil
+	return client.ListTools(readCtx)
 }
 
 // clientFor prepares a client for a server, with the token it was given when it has one.
