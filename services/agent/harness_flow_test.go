@@ -427,6 +427,82 @@ func TestHarnessApprovalLetsTheChangeLand(t *testing.T) {
 	assert.Equal(t, "the approval landed\n", string(content))
 }
 
+// The same call made again is a new call: what it reads may have changed since.
+func TestHarnessRunsARepeatedCallAgain(t *testing.T) {
+	ctx := context.Background()
+	commit := llm.FunctionCall{Name: "gitea_commit_files", Arguments: `{"branch":"harness-repeat","message":"write it","files":[{"path":"state.txt","content":"written"}]}`}
+	read := llm.FunctionCall{Name: "gitea_read_file", Arguments: `{"path":"state.txt","ref":"harness-repeat"}`}
+	model := newScriptedModel(t, "", "", "it changed")
+	model.script = []llm.FunctionCall{read, commit, read}
+	model.review = `{"allow": true, "reason": "it is what was asked"}`
+	conversation, user := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
+	originalReview := setting.Agent.ReviewCalls
+	setting.Agent.ReviewCalls = true
+	t.Cleanup(func() { setting.Agent.ReviewCalls = originalReview })
+	require.NoError(t, agent_tools.SetMode(ctx, "gitea_commit_files", agent_tools.PermissionLLM, true))
+	require.NoError(t, agent_tools.SetMode(ctx, "gitea_read_file", agent_tools.PermissionManual, true))
+	t.Cleanup(func() { _ = agent_tools.SetMode(ctx, "gitea_read_file", agent_tools.PermissionLLM, true) })
+	// the fixture hooks exec the built binary with a config a unit test never has
+	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
+	require.NoError(t, os.RemoveAll(filepath.Join(gitrepo.RepoLocalPath(repo), "hooks")))
+
+	run := runTurn(t, conversation, user, "change it and look again")
+	require.Equal(t, agent_model.RunStatusSucceeded, run.Status, run.Error)
+	var reads []string
+	for _, message := range messagesOf(t, conversation.ID) {
+		if message.Role == agent_model.MessageRoleTool && strings.HasPrefix(message.Content, "gitea_read_file") {
+			reads = append(reads, message.Content)
+		}
+	}
+	require.Len(t, reads, 2, "the second read did not run")
+	assert.Contains(t, reads[0], "There is no revision named harness-repeat")
+	assert.Contains(t, reads[1], "written")
+}
+
+// A run that paused more than once goes on from everything it was allowed, and a call it makes
+// again is put to its reader again.
+func TestHarnessResumesWithEveryAnsweredCall(t *testing.T) {
+	ctx := context.Background()
+	readerDecides(t)
+	readme := llm.FunctionCall{Name: "gitea_read_file", Arguments: `{"path":"README.md"}`}
+	files := llm.FunctionCall{Name: "gitea_list_files", Arguments: `{}`}
+	model := newScriptedModel(t, "", "", "read twice")
+	model.script = []llm.FunctionCall{readme, files, readme}
+	conversation, user := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
+	for _, tool := range []string{readme.Name, files.Name} {
+		require.NoError(t, agent_tools.SetMode(ctx, tool, agent_tools.PermissionManual, true))
+		t.Cleanup(func() { _ = agent_tools.SetMode(ctx, tool, agent_tools.PermissionLLM, true) })
+	}
+
+	_, run, err := SubmitUserMessage(ctx, conversation, user.ID, "read it, list the files, read it again")
+	require.NoError(t, err)
+	for _, tool := range []string{readme.Name, files.Name, readme.Name} {
+		var pending []*agent_model.ToolApproval
+		require.Eventually(t, func() bool {
+			pending, err = PendingApprovals(ctx, conversation.ID)
+			return err == nil && len(pending) == 1
+		}, 20*time.Second, 20*time.Millisecond, "%s was not put to its reader", tool)
+		require.Equal(t, tool, pending[0].Tool)
+		require.NoError(t, ResolveApproval(ctx, conversation.ID, pending[0].ID, user, true))
+	}
+	finished := waitForRunToEnd(t, conversation.ID, run.ID)
+	require.Equal(t, agent_model.RunStatusSucceeded, finished.Status, finished.Error)
+
+	var told []string
+	for _, request := range model.requestsMade() {
+		if len(request.Tools) == 0 {
+			continue // the naming call
+		}
+		told = told[:0]
+		for _, message := range request.Messages {
+			for _, call := range message.ToolCalls {
+				told = append(told, call.Function.Name)
+			}
+		}
+	}
+	assert.Equal(t, []string{readme.Name, files.Name, readme.Name}, told, "the resumed run lost a call it had answered")
+}
+
 // What the run is told about a change follows the tools it was offered: a session that cannot
 // land one is told so, and one that can is told to decide what becomes of it.
 func TestHarnessPromptCarriesTheLandingRule(t *testing.T) {
