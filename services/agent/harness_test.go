@@ -7,8 +7,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -247,6 +249,7 @@ var engineOnce sync.Once
 // prepareTestDatabase loads the fixtures without starting the ids of the agent's tables over: a run
 // or a mention an earlier test left behind would otherwise work on the rows of the next one.
 func prepareTestDatabase() error {
+	settleRuns()
 	engine := unittest.GetXORMEngine()
 	sequences, err := engine.QueryString("SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'agent_%'")
 	if err != nil {
@@ -264,6 +267,21 @@ func prepareTestDatabase() error {
 		}
 	}
 	return nil
+}
+
+// settleRuns ends the runs an earlier test left going: one that outlives the reset of the database
+// writes into the rows of the next test, which carry the same ids.
+func settleRuns() {
+	engine.mu.Lock()
+	cancels, locks := slices.Collect(maps.Values(engine.cancels)), slices.Collect(maps.Values(engine.locks))
+	engine.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	for _, lock := range locks {
+		lock.Lock()   // a worker holds it until its run is over
+		lock.Unlock() //nolint:staticcheck // nothing to do but wait
+	}
 }
 
 // startScriptedAgent points the agent's models at one scripted endpoint and returns the
