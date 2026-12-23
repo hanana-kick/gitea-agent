@@ -94,7 +94,7 @@ func (runCommandTool) run(ctx context.Context, doer *user_model.User, session Se
 		return "", err
 	}
 
-	output, err := sandbox.Run(ctx, runtime, work.Dir, command)
+	output, err := sandbox.Run(ctx, runtime, work, command)
 	head := "Ran `" + command + "` in " + setting.Agent.CommandImage + " at " + work.Ref +
 		" of " + repository.FullName() + ".\n"
 	if err != nil {

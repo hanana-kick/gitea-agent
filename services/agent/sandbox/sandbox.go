@@ -12,7 +12,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -62,13 +64,19 @@ func Describe() string {
 	return "no runtime"
 }
 
-// Run runs one command in the container, with the directory mounted at /workspace, and returns
+// Run runs one command in the container, with the checkout mounted at /workspace, and returns
 // what it wrote. The container is taken away whatever happens, and a command that outlives its
 // deadline is killed rather than left running.
-func Run(ctx context.Context, runtime, dir, command string) (string, error) {
+func Run(ctx context.Context, runtime string, work *Work, command string) (string, error) {
+	work.mu.Lock()
+	defer work.mu.Unlock()
+	user, err := containerUser(ctx, runtime)
+	if err != nil {
+		return "", err
+	}
 	name := fmt.Sprintf("gitea-agent-%d", time.Now().UnixNano())
 	timeout := time.Duration(setting.Agent.CommandTimeout) * time.Second
-	args := commandLine(name, dir, command)
+	args := commandLine(name, user, work.Dir, command)
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -85,7 +93,7 @@ func Run(ctx context.Context, runtime, dir, command string) (string, error) {
 	sink := &limitedWriter{buffer: new(bytes.Buffer), limit: outputLimit}
 	cmd.Stdout = sink
 	cmd.Stderr = sink
-	err := cmd.Run()
+	err = cmd.Run()
 
 	written := sink.Text()
 	if runCtx.Err() == context.DeadlineExceeded {
@@ -97,16 +105,35 @@ func Run(ctx context.Context, runtime, dir, command string) (string, error) {
 	return written, nil
 }
 
+// containerUser is the user a command runs as: the one that owns the checkout, because a container
+// without capabilities can write nothing else, whoever its image runs as. A rootless runtime maps
+// the account of this instance to root in the container.
+func containerUser(ctx context.Context, runtime string) (string, error) {
+	const root = "0:0"
+	if strings.HasPrefix(filepath.Base(runtime), "podman") {
+		return root, nil // rootless unless this instance is root itself
+	}
+	options, err := process.CommandContext(ctx, runtime, "info", "--format", "{{.SecurityOptions}}").Output()
+	if err != nil {
+		return "", fmt.Errorf("ask %s how it runs containers: %w", runtime, err)
+	}
+	if strings.Contains(string(options), "name=rootless") {
+		return root, nil
+	}
+	return fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), nil
+}
+
 // commandLine is what a command is run with: a container of its own, taken away when it is done,
 // bounded in what it may reach and in what it may spend, with one checkout mounted read-write at
 // /workspace and nothing else of the instance visible.
-func commandLine(name, dir, command string) []string {
+func commandLine(name, user, dir, command string) []string {
 	network := "none"
 	if setting.Agent.CommandNetwork {
 		network = "bridge"
 	}
 	return []string{
 		"run", "--rm", "--name", name,
+		"--user", user,
 		"--network", network,
 		"--memory", fmt.Sprintf("%dm", setting.Agent.CommandMemoryMB),
 		"--cpus", setting.Agent.CommandCPUs,
