@@ -52,11 +52,12 @@ func TestCommandsNeedAnImageAndARuntime(t *testing.T) {
 // one, bounded memory and processors, no capabilities to gain, and one checkout mounted.
 func TestCommandLineHoldsACommandIn(t *testing.T) {
 	withSettings(t, true, "docker.io/library/alpine:3", false)
-	line := commandLine("a-name", "/tmp/checkout", "go test ./...")
+	line := commandLine("a-name", "1000:1000", "/tmp/checkout", "go test ./...")
 	joined := strings.Join(line, " ")
 
 	assert.Equal(t, "run", line[0])
 	assert.Contains(t, joined, "--rm", "the container is left behind")
+	assert.Contains(t, joined, "--user 1000:1000", "a command can not write the checkout")
 	assert.Contains(t, joined, "--network none", "a command may reach the network")
 	assert.Contains(t, joined, "--memory 2048m")
 	assert.Contains(t, joined, "--cpus 2")
@@ -70,7 +71,7 @@ func TestCommandLineHoldsACommandIn(t *testing.T) {
 	assert.Contains(t, line, "a-name", "the container is not named, so it cannot be stopped")
 
 	withSettings(t, true, "docker.io/library/alpine:3", true)
-	assert.Contains(t, strings.Join(commandLine("n", "/tmp/d", "true"), " "), "--network bridge")
+	assert.Contains(t, strings.Join(commandLine("n", "1000:1000", "/tmp/d", "true"), " "), "--network bridge")
 }
 
 // What a command writes is kept to what a model reads, and the rest is said rather than dropped

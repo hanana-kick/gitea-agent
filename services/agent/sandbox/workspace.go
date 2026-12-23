@@ -26,9 +26,11 @@ import (
 type Work struct {
 	Dir string
 	Ref string
-	// repoPath and ref name the checkout in the list the instance keeps of them.
-	repoPath string
+	// gitDir is kept out of Dir: a command can write everything in Dir, and git runs programs its
+	// config and hooks name.
+	gitDir string
 
+	// mu keeps git away from the files while a command is changing them.
 	mu sync.Mutex
 }
 
@@ -87,31 +89,46 @@ func layOut(ctx context.Context, repo *repo_model.Repository, ref string) (*Work
 	if err != nil {
 		return nil, fmt.Errorf("make a place for the checkout: %w", err)
 	}
-	dir := filepath.Join(root, "repo")
-	if err := git.Clone(ctx, gitrepo.RepoLocalPath(repo), dir, git.CloneRepoOptions{
-		Shared: true, NoCheckout: true, Quiet: true,
+	w := &Work{Dir: filepath.Join(root, "repo"), Ref: ref, gitDir: filepath.Join(root, "git")}
+	if err := os.Mkdir(w.Dir, 0o755); err != nil {
+		_ = os.RemoveAll(root)
+		return nil, fmt.Errorf("make a place for the checkout: %w", err)
+	}
+	if err := git.Clone(ctx, gitrepo.RepoLocalPath(repo), w.gitDir, git.CloneRepoOptions{
+		Shared: true, Bare: true, Quiet: true,
 	}); err != nil {
 		_ = os.RemoveAll(root)
 		return nil, fmt.Errorf("lay out %s: %w", repo.FullName(), err)
 	}
-	checkout := gitcmd.NewCommand("checkout", "--force").AddDynamicArguments(ref).WithDir(dir)
-	if _, _, err := checkout.RunStdString(ctx); err != nil {
+	if err := w.checkout(ctx, ref); err != nil {
 		_ = os.RemoveAll(root)
 		return nil, fmt.Errorf("check out %s of %s: %w", ref, repo.FullName(), err)
 	}
-	return &Work{Dir: dir, Ref: ref, repoPath: gitrepo.RepoLocalPath(repo)}, nil
+	return w, nil
+}
+
+// checkout lays the files of a revision out in Dir. Submodules stay out of it: one a command made
+// in Dir would bring a config of its own.
+func (w *Work) checkout(ctx context.Context, revision string) error {
+	_, _, err := gitcmd.NewCommand().
+		AddOptionFormat("--git-dir=%s", w.gitDir).
+		AddOptionFormat("--work-tree=%s", w.Dir).
+		AddArguments("checkout", "--quiet", "--force", "--no-recurse-submodules").
+		AddDynamicArguments(revision).WithDir(w.Dir).RunStdString(ctx)
+	return err
 }
 
 // syncFrom brings the checkout to what the repository holds now: a run that commits a change is
 // read back by the next command, which is what makes building on it worth anything.
 func (w *Work) syncFrom(ctx context.Context, repo *repo_model.Repository) error {
-	fetch := gitcmd.NewCommand("fetch", "--quiet", "--force", "origin").AddDynamicArguments(w.Ref).WithDir(w.Dir)
+	fetch := gitcmd.NewCommand().AddOptionFormat("--git-dir=%s", w.gitDir).
+		AddArguments("fetch", "--quiet", "--force", "--no-recurse-submodules", "origin").
+		AddDynamicArguments(w.Ref).WithDir(w.gitDir)
 	if _, _, err := fetch.RunStdString(ctx); err != nil {
 		return fmt.Errorf("read %s from %s: %w", w.Ref, repo.FullName(), err)
 	}
 	// what the run itself left in the working tree is kept: only the revision moves
-	checkout := gitcmd.NewCommand("checkout", "--force", "FETCH_HEAD").WithDir(w.Dir)
-	if _, _, err := checkout.RunStdString(ctx); err != nil {
+	if err := w.checkout(ctx, "FETCH_HEAD"); err != nil {
 		return fmt.Errorf("check out %s of %s: %w", w.Ref, repo.FullName(), err)
 	}
 	return nil
