@@ -135,6 +135,17 @@ func requestMention(ctx context.Context, doer *user_model.User, repo *repo_model
 		log.Trace("Agent mention: %s may not read %s, so the mention is ignored", doer.Name, repo.FullName())
 		return
 	}
+	// a run is told what the repository's files and earlier runs say, so its asker has to be able
+	// to read the code themselves
+	if repo.UnitEnabled(ctx, unit_model.TypeCode) && !access_model.CheckRepoUnitUser(ctx, repo, doer, unit_model.TypeCode) {
+		log.Trace("Agent mention: %s may not read the code of %s, so the mention is ignored", doer.Name, repo.FullName())
+		return
+	}
+	canWrite, err := CanUseRepository(ctx, doer, repo)
+	if err != nil {
+		log.Error("Agent mention: reading the permission of %s on %s failed: %v", doer.Name, repo.FullName(), err)
+		return
+	}
 	if err := issue.LoadRepo(ctx); err != nil {
 		log.Error("Agent mention: loading the repository of %s#%d failed: %v", repo.FullName(), issue.Index, err)
 		return
@@ -164,7 +175,7 @@ func requestMention(ctx context.Context, doer *user_model.User, repo *repo_model
 		log.Trace("Agent mention: %s is already answering, so this comment waits", repo.FullName())
 		return
 	}
-	message, run, err := SubmitUserMessage(ctx, session, doer.ID, mentionRequest(repo, issue, doer, body))
+	message, run, err := SubmitUserMessage(ctx, session, doer.ID, mentionRequest(repo, issue, doer, body, canWrite))
 	if err != nil {
 		log.Error("Agent mention: starting a run for %s#%d failed: %v", repo.FullName(), issue.Index, err)
 		return
@@ -480,12 +491,16 @@ func mentionAnswer(ctx context.Context, conversationID, requestID int64) string 
 
 // mentionRequest is what the run is told: where the mention came from, and where the answer
 // belongs. It is written for the model, so it stays in English.
-func mentionRequest(repo *repo_model.Repository, issue *issues_model.Issue, doer *user_model.User, body string) string {
+func mentionRequest(repo *repo_model.Repository, issue *issues_model.Issue, doer *user_model.User, body string, canWrite bool) string {
 	builder := strings.Builder{}
 	fmt.Fprintf(&builder, "[mention] @%s was named by @%s in a comment on %s #%d, %q.\n",
 		setting.Agent.Username, doer.Name, repo.FullName(), issue.Index, issue.Title)
-	fmt.Fprintf(&builder, "Answer in that thread with gitea_comment_issue (repository %s, index %d) once you have something to say; "+
-		"gitea_read_issue and gitea_read_pull_request read what it is about.\n", repo.FullName(), issue.Index)
+	if canWrite {
+		fmt.Fprintf(&builder, "Answer in that thread with gitea_comment_issue (repository %s, index %d) once you have something to say; ", repo.FullName(), issue.Index)
+	} else {
+		fmt.Fprintf(&builder, "@%s may not change this repository, so nothing can be changed for them. Answer in words: your answer is posted in that thread; ", doer.Name)
+	}
+	builder.WriteString("gitea_read_issue and gitea_read_pull_request read what it is about.\n")
 	builder.WriteString(strings.TrimSpace(body))
 	return builder.String()
 }

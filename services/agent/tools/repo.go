@@ -7,10 +7,12 @@ import (
 	"context"
 	"strings"
 
+	perm_model "gitea.dev/models/perm"
 	access_model "gitea.dev/models/perm/access"
 	repo_model "gitea.dev/models/repo"
 	unit_model "gitea.dev/models/unit"
 	user_model "gitea.dev/models/user"
+	"gitea.dev/modules/log"
 )
 
 // repositoryNameArg is the argument a session that spans the instance uses to say which
@@ -41,7 +43,7 @@ func resolveRepo(ctx context.Context, doer *user_model.User, session Session, na
 		if name != "" && !strings.EqualFold(name, repository.FullName()) {
 			return nil, unreadableRepo{"This session works in " + repository.FullName() + ", so it can only look at that repository."}
 		}
-		if !access_model.CheckRepoUnitUser(ctx, repository, doer, unit) {
+		if !access_model.CheckRepoUnitUser(ctx, repository, doer, unit) || !askerCan(ctx, session, repository, unit, perm_model.AccessModeRead) {
 			return nil, unreadableRepo{"You cannot read the " + unitNoun(unit) + " of " + repository.FullName() + "."}
 		}
 		return repository, nil
@@ -60,10 +62,37 @@ func resolveRepo(ctx context.Context, doer *user_model.User, session Session, na
 		}
 		return nil, err
 	}
-	if !access_model.CheckRepoUnitUser(ctx, repository, doer, unit) {
+	if !access_model.CheckRepoUnitUser(ctx, repository, doer, unit) || !askerCan(ctx, session, repository, unit, perm_model.AccessModeRead) {
 		return nil, unreadableRepo{"You cannot read the " + unitNoun(unit) + " of " + name + "."}
 	}
 	return repository, nil
+}
+
+// askerCan reports whether the user a run answers has that access themselves, so asking the
+// agent is no way around the asker's own permissions.
+func askerCan(ctx context.Context, session Session, repository *repo_model.Repository, unit unit_model.Type, mode perm_model.AccessMode) bool {
+	if session.AskerID == 0 {
+		return true
+	}
+	asker, err := user_model.GetUserByID(ctx, session.AskerID)
+	if err != nil {
+		log.Error("Agent tools: loading the asker %d failed: %v", session.AskerID, err)
+		return false
+	}
+	perm, err := access_model.GetIndividualUserRepoPermission(ctx, repository, asker)
+	if err != nil {
+		log.Error("Agent tools: reading the permission of %s on %s failed: %v", asker.Name, repository.FullName(), err)
+		return false
+	}
+	return perm.CanAccess(mode, unit)
+}
+
+// issueUnit is the unit an issue or a pull request belongs to.
+func issueUnit(isPull bool) unit_model.Type {
+	if isPull {
+		return unit_model.TypePullRequests
+	}
+	return unit_model.TypeIssues
 }
 
 // actorOf is the account a write is made as: the agent for a session it answers for, and the

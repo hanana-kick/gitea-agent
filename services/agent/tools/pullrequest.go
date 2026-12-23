@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	issues_model "gitea.dev/models/issues"
+	perm_model "gitea.dev/models/perm"
 	access_model "gitea.dev/models/perm/access"
 	unit_model "gitea.dev/models/unit"
 	user_model "gitea.dev/models/user"
@@ -87,7 +88,7 @@ func (readPullRequestTool) read(ctx context.Context, doer *user_model.User, sess
 	if err != nil {
 		return "", err
 	}
-	if !perm.CanReadIssuesOrPulls(true) {
+	if !perm.CanReadIssuesOrPulls(true) || !askerCan(ctx, session, repository, unit_model.TypePullRequests, perm_model.AccessModeRead) {
 		return "That pull request is not visible to you.", nil
 	}
 

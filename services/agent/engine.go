@@ -887,14 +887,13 @@ func (e *Engine) answer(ctx context.Context, conversation *agent_model.Conversat
 	if err != nil {
 		return answerResult{}, err
 	}
-	// every tool an agent calls runs with the agent's own rights, never the asker's: what the
-	// agent may read and write is decided once, by the account it works as. An instance that
-	// named no such account has no agent to answer with.
+	// every tool an agent calls works as the agent's own account, and reaches no further than the
+	// asker may. An instance that named no such account has no agent to answer with.
 	agent := UserOf(ctx)
 	if agent == nil {
 		return answerResult{}, ErrAgentNotConfigured{}
 	}
-	session := e.sessionFor(ctx, conversation)
+	session := e.sessionFor(ctx, conversation, run)
 	offerings, err := agent_tools.Available(ctx, session)
 	if err != nil {
 		return answerResult{}, err
@@ -1007,7 +1006,7 @@ func (e *Engine) callTool(ctx context.Context, conversation *agent_model.Convers
 	if strings.TrimSpace(call.Function.Arguments) == "" {
 		call.Function.Arguments = "{}"
 	}
-	session := e.sessionFor(ctx, conversation)
+	session := e.sessionFor(ctx, conversation, run)
 	tool, decision, err := agent_tools.Check(ctx, session, call.Function.Name)
 	switch {
 	case err != nil:
@@ -1337,9 +1336,9 @@ func (e *Engine) settledCall(ctx context.Context, run *agent_model.Run, call llm
 }
 
 // sessionFor is the session a run works in. A session the agent owns is one it answers for on a
-// surface: its reads stay with the asking user, and its writes carry the agent's own name.
-func (e *Engine) sessionFor(ctx context.Context, conversation *agent_model.Conversation) agent_tools.Session {
-	session := agent_tools.Session{Kind: conversation.Kind, RepoID: conversation.RepoID}
+// surface: its reads stay within what the asker may see, and its writes carry the agent's own name.
+func (e *Engine) sessionFor(ctx context.Context, conversation *agent_model.Conversation, run *agent_model.Run) agent_tools.Session {
+	session := agent_tools.Session{Kind: conversation.Kind, RepoID: conversation.RepoID, AskerID: run.UserID}
 	if agent := UserOf(ctx); agent != nil && conversation.OwnerID == agent.ID {
 		session.ActorID = agent.ID
 	}
@@ -1613,7 +1612,7 @@ func (e *Engine) runApprovedCall(ctx context.Context, conversationID int64, run 
 	if doer == nil {
 		return "No agent account is configured, so tools cannot run."
 	}
-	session := e.sessionFor(ctx, conversation)
+	session := e.sessionFor(ctx, conversation, run)
 	tool, decision, err := agent_tools.Check(ctx, session, approval.Tool)
 	if err != nil || decision == agent_tools.DecisionDenied {
 		return "That tool is switched off for this session."
