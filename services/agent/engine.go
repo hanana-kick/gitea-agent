@@ -926,9 +926,13 @@ func (e *Engine) answer(ctx context.Context, conversation *agent_model.Conversat
 		catalog = nil
 	}
 	messages := buildPrompt(ctx, conversation, history, attachments, offerings, catalog)
-	// a run that paused on a call its reader answered continues with what that call returned, so
-	// the model sees the call it made and the answer to it, however late the reader was
-	messages = append(messages, e.resumedCall(ctx, run)...)
+	// a run that paused on a call its reader answered continues with what its calls returned, so
+	// the model sees the calls it made and the answers to them, however late the reader was
+	resumed, err := e.resumedCalls(ctx, run)
+	if err != nil {
+		return answerResult{}, err
+	}
+	messages = append(messages, resumed...)
 	defs := agent_tools.Definitions(offerings)
 	var model string // the model that answered, as the gateway reports it
 	for round := range engineToolRounds {
@@ -1017,9 +1021,6 @@ func (e *Engine) callTool(ctx context.Context, conversation *agent_model.Convers
 		return e.recordTool(ctx, conversation, call, "No user belongs to this session, so tools cannot run."), nil
 	}
 	if decision == agent_tools.DecisionAsk {
-		if answer, already := e.settledCall(ctx, run, call); already {
-			return answer, nil
-		}
 		// a call is reviewed instead of put to a reader where the instance or the session says so,
 		// and one whose review cannot be read is put to a reader after all
 		autopilot := AutopilotOf(ctx, conversation)
@@ -1308,40 +1309,36 @@ func trimVerdictReason(line, rest string) string {
 	return reason
 }
 
-// resumedCall is the call a paused run continues from, and it is read once: the approval keeps
-// what the call returned until the run that asked for it has it back.
-func (e *Engine) resumedCall(ctx context.Context, run *agent_model.Run) []llm.Message {
-	approval := &agent_model.ToolApproval{}
-	has, err := db.GetEngine(ctx).
+// resumedCalls are the calls a paused run already had decided, with what each returned: the model
+// goes on from all of them, so it has no need to ask for one again. The newest are kept when they
+// do not all fit the prompt.
+func (e *Engine) resumedCalls(ctx context.Context, run *agent_model.Run) ([]llm.Message, error) {
+	approvals := make([]*agent_model.ToolApproval, 0, 4)
+	if err := db.GetEngine(ctx).
 		Where("run_id = ?", run.ID).And("result <> ?", "").
-		OrderBy("id DESC").Get(approval)
-	if err != nil || !has {
-		return nil
+		OrderBy("id DESC").Find(&approvals); err != nil {
+		return nil, err
 	}
-	id := fmt.Sprintf("call_%d", approval.ID)
-	return []llm.Message{
-		{Role: "assistant", ToolCalls: []llm.ToolCall{{
-			ID: id, Type: "function",
-			Function: llm.FunctionCall{Name: approval.Tool, Arguments: approval.Arguments},
-		}}},
-		{Role: "tool", ToolCallID: id, Content: approval.Result},
+	total, kept := 0, 0
+	for _, approval := range approvals {
+		total += len(approval.Arguments) + len(approval.Result)
+		if total > enginePromptLimit && kept > 0 {
+			break
+		}
+		kept++
 	}
-}
-
-// settledCall is the outcome of a call this run already had answered: a resumed model that asks
-// for the same thing again is reading its own question, not asking a new one.
-func (e *Engine) settledCall(ctx context.Context, run *agent_model.Run, call llm.ToolCall) (string, bool) {
-	approval := &agent_model.ToolApproval{}
-	has, err := db.GetEngine(ctx).
-		Where("run_id = ?", run.ID).
-		And("tool = ?", call.Function.Name).
-		And("arguments = ?", call.Function.Arguments).
-		And("status = ?", agent_model.ToolApprovalAllowed).
-		OrderBy("id DESC").Get(approval)
-	if err != nil || !has || approval.Result == "" {
-		return "", false
+	messages := make([]llm.Message, 0, 2*kept)
+	for _, approval := range slices.Backward(approvals[:kept]) {
+		id := fmt.Sprintf("call_%d", approval.ID)
+		messages = append(messages,
+			llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{
+				ID: id, Type: "function",
+				Function: llm.FunctionCall{Name: approval.Tool, Arguments: approval.Arguments},
+			}}},
+			llm.Message{Role: "tool", ToolCallID: id, Content: approval.Result},
+		)
 	}
-	return approval.Result, true
+	return messages, nil
 }
 
 // sessionFor is the session a run works in. A session the agent owns is one it answers for on a

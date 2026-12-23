@@ -48,6 +48,8 @@ type scriptedModel struct {
 	// has been answered, which is how the round limit is reached.
 	chunks     []map[string]any
 	alwaysCall bool
+	// script is the calls the model makes one after another before it answers
+	script []llm.FunctionCall
 	// requireSignature refuses an answer whose replayed call lost what the gateway signed it
 	// with, which is how one family of gateways rejects a follow-up request
 	requireSignature bool
@@ -95,6 +97,10 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 			answered = true
 		}
 	}
+	var scripted *llm.FunctionCall
+	if len(body.Tools) > 0 && len(m.script) > 0 {
+		scripted, m.script = &m.script[0], m.script[1:]
+	}
 	m.mu.Unlock()
 
 	if m.silent {
@@ -120,6 +126,10 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 	// the naming call carries no tools and is none of this script's business
 	if len(body.Tools) == 0 {
 		writeAnswer(w, body.Stream, m.answer)
+		return
+	}
+	if scripted != nil {
+		writeCall(w, body.Stream, scripted.Name, scripted.Arguments)
 		return
 	}
 	if m.requireSignature && answered {

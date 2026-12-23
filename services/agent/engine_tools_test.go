@@ -172,7 +172,7 @@ func TestEngineWaitsForTheApprovalOfAManualTool(t *testing.T) {
 	hasSettled, err := db.GetEngine(ctx).ID(approval.ID).Get(settled)
 	require.NoError(t, err)
 	require.True(t, hasSettled)
-	// the outcome stays on the call: a resumed model that asks for it again reads it back
+	// the outcome stays on the call: the resumed run reads it back
 	assert.Contains(t, settled.Result, "`README.md` at master")
 
 	answered, err := PendingApprovals(ctx, conversation.ID)
