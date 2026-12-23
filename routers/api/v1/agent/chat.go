@@ -28,7 +28,7 @@ import (
 func toSessionResponse(ctx *context.APIContext, session *agent_model.Conversation, repo *repo_model.Repository) *api.AgentSession {
 	response := &api.AgentSession{
 		ID: session.ID, Kind: session.Kind, Title: session.Title, Summary: session.Summary,
-		RepoID: session.RepoID, Autopilot: session.Autopilot, Icon: session.Icon, FolderID: session.FolderID,
+		RepoID: session.RepoID, Autopilot: agent_service.AutopilotOf(ctx, session), Icon: session.Icon, FolderID: session.FolderID,
 		CreatedAt: session.CreatedUnix.AsTime(), UpdatedAt: session.UpdatedUnix.AsTime(),
 	}
 	if repo != nil {

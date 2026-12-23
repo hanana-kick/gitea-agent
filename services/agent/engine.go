@@ -1020,16 +1020,23 @@ func (e *Engine) callTool(ctx context.Context, conversation *agent_model.Convers
 		if answer, already := e.settledCall(ctx, run, call); already {
 			return answer, nil
 		}
-		// every call that would wait for a reader is reviewed first where the instance says so, so
-		// a run carries on by itself; a question and a review that cannot be read still wait
-		if setting.Agent.ReviewCalls && call.Function.Name != agent_tools.AskUserToolName {
+		// a call is reviewed instead of put to a reader where the instance or the session says so,
+		// and one whose review cannot be read is put to a reader after all
+		autopilot := AutopilotOf(ctx, conversation)
+		turnedOff := conversation.AutopilotSet && !conversation.Autopilot
+		switch {
+		case call.Function.Name == agent_tools.AskUserToolName:
+			if autopilot {
+				return e.autopilotAnswer(ctx, conversation, call), nil
+			}
+		case setting.Agent.ReviewCalls && !turnedOff:
 			if answer, reviewed := e.reviewedCall(ctx, conversation, run, doer, session, call); reviewed {
 				return answer, nil
 			}
-		}
-		if AutopilotOf(ctx, conversation) {
-			// nobody is asked: the run reviews the call itself and goes on
-			return e.autopilotCall(ctx, conversation, run, doer, session, call)
+		case autopilot:
+			if answer, reviewed := e.autopilotCall(ctx, conversation, run, doer, session, call); reviewed {
+				return answer, nil
+			}
 		}
 		if err := e.awaitApproval(ctx, conversation, run, call); err != nil {
 			return "", err
@@ -1043,36 +1050,37 @@ func (e *Engine) callTool(ctx context.Context, conversation *agent_model.Convers
 	return e.recordTool(ctx, conversation, call, output), nil
 }
 
-// AutopilotOf reports whether a session decides for itself instead of asking a reader: the
-// instance may turn it on for everyone, and a session may turn it on for itself.
+// AutopilotOf reports whether a session decides for itself instead of asking a reader: what the
+// session chose, and what the instance says for one that never did.
 func AutopilotOf(_ context.Context, conversation *agent_model.Conversation) bool {
-	return setting.Agent.Autopilot || (conversation != nil && conversation.Autopilot)
+	if conversation != nil && conversation.AutopilotSet {
+		return conversation.Autopilot
+	}
+	return setting.Agent.Autopilot
+}
+
+// autopilotAnswer answers a question nobody will: the decision model answers from what the session
+// has, and an instance without one leaves the run to decide with what it has itself.
+func (e *Engine) autopilotAnswer(ctx context.Context, conversation *agent_model.Conversation, call llm.ToolCall) string {
+	if answer, ok := e.decideQuestion(ctx, conversation, call); ok {
+		return e.recordTool(ctx, conversation, call, "Autopilot answered this instead of asking: "+answer)
+	}
+	return e.recordTool(ctx, conversation, call, "Autopilot is on, so no reader was asked: decide with what you have and say what you assumed.")
 }
 
 // autopilotCall is a call that would have been put to a reader, decided by the run itself. The
 // review answers with its reasoning, the call runs when it says so, and the decision is kept in
 // the transcript where a reader can read it back later: work done without a person in the middle
-// is work that has to be able to say who decided.
-func (e *Engine) autopilotCall(ctx context.Context, conversation *agent_model.Conversation, run *agent_model.Run, doer *user_model.User, session agent_tools.Session, call llm.ToolCall) (string, error) {
-	if call.Function.Name == agent_tools.AskUserToolName {
-		// nobody will answer, so the run decides: the decision model answers from what the session
-		// has, and an instance without one answers with what it has itself
-		if answer, ok := e.decideQuestion(ctx, conversation, call); ok {
-			return e.recordTool(ctx, conversation, call, "Autopilot answered this instead of asking: "+answer), nil
-		}
-		return e.recordTool(ctx, conversation, call, "Autopilot is on, so no reader was asked: decide with what you have and say what you assumed."), nil
-	}
+// is work that has to be able to say who decided. It reports whether the review decided the call.
+func (e *Engine) autopilotCall(ctx context.Context, conversation *agent_model.Conversation, run *agent_model.Run, doer *user_model.User, session agent_tools.Session, call llm.ToolCall) (string, bool) {
 	allow, reason, reviewed := e.reviewCall(ctx, conversation, run, call)
 	if !reviewed {
-		// nobody is asked and the review said nothing: an instance that decides for itself trusts
-		// the run to get on with it, and what it decided is written down where a reader can read it
-		return e.runReviewed(ctx, conversation, run, doer, session, call,
-			"(autopilot let this call through; the review could not be read)"), nil
+		return "", false
 	}
 	if !allow {
-		return e.recordTool(ctx, conversation, call, "Autopilot refused this call: "+reason), nil
+		return e.recordTool(ctx, conversation, call, "Autopilot refused this call: "+reason), true
 	}
-	return e.runReviewed(ctx, conversation, run, doer, session, call, "(autopilot allowed this call: "+reason+")"), nil
+	return e.runReviewed(ctx, conversation, run, doer, session, call, "(autopilot allowed this call: "+reason+")"), true
 }
 
 // reviewedCall puts a call that would wait for a reader to the decision model instead. It reports
@@ -1181,7 +1189,7 @@ func (e *Engine) decideQuestion(ctx context.Context, conversation *agent_model.C
 }
 
 // reviewCall asks the run's own model whether a call should go ahead, and why. A review that
-// cannot be read is a refusal: a call nothing vouched for does not run.
+// cannot be read is no decision: a call nothing vouched for does not run.
 func (e *Engine) reviewCall(ctx context.Context, conversation *agent_model.Conversation, run *agent_model.Run, call llm.ToolCall) (allow bool, reason string, reviewed bool) {
 	ref, err := decisionRef(ctx, conversation)
 	if err != nil {
@@ -1234,8 +1242,9 @@ func (e *Engine) reviewCall(ctx context.Context, conversation *agent_model.Conve
 		Allow  bool   `json:"allow"`
 		Reason string `json:"reason"`
 	}
-	start := strings.Index(answer, "{")
-	if start >= 0 && json.Unmarshal([]byte(answer[start:strings.LastIndex(answer, "}")+1]), &verdict) == nil {
+	// an answer that was cut off has no closing brace
+	start, end := strings.Index(answer, "{"), strings.LastIndex(answer, "}")
+	if start >= 0 && end > start && json.Unmarshal([]byte(answer[start:end+1]), &verdict) == nil {
 		reason = strings.TrimSpace(verdict.Reason)
 		if reason == "" {
 			reason = "it is what the request needs"
@@ -1244,7 +1253,7 @@ func (e *Engine) reviewCall(ctx context.Context, conversation *agent_model.Conve
 	}
 	// a model that answered in words instead of the object it was asked for is read for the one
 	// thing that matters; a review that says neither is not a decision, and the call is put to a
-	// reader — or, where the instance decides for itself, let through with that said of it
+	// reader
 	if allow, reason, ok := verdictInWords(answer); ok {
 		return allow, reason, true
 	}

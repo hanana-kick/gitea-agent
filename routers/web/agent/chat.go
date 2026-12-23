@@ -218,6 +218,7 @@ func prepareChat(ctx *context.Context, session *agent_model.Conversation, repo *
 	ctx.Data["WritableRepos"] = repos
 	ctx.Data["ConversationIcons"] = agent_service.ConversationIcons()
 	if session != nil {
+		ctx.Data["Autopilot"] = agent_service.AutopilotOf(ctx, session)
 		messages, err := agent_service.ListMessages(ctx, session.ID, chatMessagePageSize)
 		if err != nil {
 			ctx.ServerErrorAuto(err)

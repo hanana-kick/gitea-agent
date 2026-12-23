@@ -492,6 +492,7 @@ func prepareMigrationTasks() []*migration {
 		newAgentMigration(413, "Rename the agent review role to decision", v29.RenameAgentReviewRoleToDecision),
 		newAgentMigration(414, "Add agent model group decisions", v29.AddAgentModelGroupDecisions),
 		newAgentMigration(415, "Add agent MCP servers", v29.AddAgentMCPServer),
+		newMigration(416, "Add whether an agent conversation chose its autopilot", v29.AddAgentConversationAutopilotSet),
 	}
 	return preparedMigrations
 }
