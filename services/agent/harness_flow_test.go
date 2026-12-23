@@ -307,6 +307,7 @@ func TestHarnessMentionAnswersInTheThread(t *testing.T) {
 	}()
 
 	model := newScriptedModel(t, "gitea_read_issue", `{"index":1}`, "the issue asks for a change")
+	model.script = []llm.FunctionCall{{Name: "gitea_read_issue", Arguments: `{"index":1}`}, {Name: "gitea_list_files", Arguments: `{}`}}
 	conversation, _ := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
 
 	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
@@ -358,6 +359,20 @@ func TestHarnessMentionAnswersInTheThread(t *testing.T) {
 	require.NotNil(t, note)
 	assert.Equal(t, agentUser.ID, note.PosterID)
 	assert.Contains(t, note.Content, "the issue asks for a change")
+
+	// and it said which tool the run was using, each in its turn
+	history := make([]*issues_model.ContentHistory, 0, 4)
+	require.NoError(t, db.GetEngine(ctx).Where("comment_id = ?", note.ID).OrderBy("id").Find(&history))
+	said := make([]string, 0, len(history))
+	for _, entry := range history {
+		said = append(said, entry.ContentText)
+	}
+	assert.Equal(t, []string{
+		statusText(mentioner, "agent.status_working"),
+		fmt.Sprintf(statusText(mentioner, "agent.status_working_on"), "gitea_read_issue"),
+		fmt.Sprintf(statusText(mentioner, "agent.status_working_on"), "gitea_list_files"),
+		"the issue asks for a change",
+	}, said)
 }
 
 // A call that asks its reader first is answered by them, and what it was allowed to do really
