@@ -261,12 +261,12 @@ func CanUseRepository(ctx context.Context, doer *user_model.User, repo *repo_mod
 // SetConversationAutopilot turns a session's own autopilot on or off: a session that decides for
 // itself asks no reader, and turns it off again when the work needs one.
 func SetConversationAutopilot(ctx context.Context, conversation *agent_model.Conversation, on bool) error {
-	if conversation.Autopilot == on {
+	if conversation.AutopilotSet && conversation.Autopilot == on {
 		return nil
 	}
-	conversation.Autopilot = on
-	_, err := db.GetEngine(ctx).ID(conversation.ID).Cols("autopilot", "updated_unix").
-		Update(&agent_model.Conversation{Autopilot: on, UpdatedUnix: timeutil.TimeStampNow()})
+	conversation.Autopilot, conversation.AutopilotSet = on, true
+	_, err := db.GetEngine(ctx).ID(conversation.ID).Cols("autopilot", "autopilot_set", "updated_unix").
+		Update(&agent_model.Conversation{Autopilot: on, AutopilotSet: true, UpdatedUnix: timeutil.TimeStampNow()})
 	return err
 }
 

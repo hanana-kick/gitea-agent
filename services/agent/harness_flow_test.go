@@ -553,34 +553,47 @@ func TestHarnessWaitsForAReaderWhenTheReviewSaysNothing(t *testing.T) {
 	assert.Empty(t, toolRecord(t, conversation.ID, "gitea_create_branch"), "a call ran on a review that said nothing")
 }
 
-// An instance that decides for itself does not stop for a call whose review it could not read: the
-// run goes on, and what it decided is written down where a reader reads it later.
-func TestHarnessAutopilotGoesOnWhenTheReviewSaysNothing(t *testing.T) {
-	require.NoError(t, prepareTestDatabase())
+// A call waits for its reader wherever its review decided nothing — it was cut off, or it said
+// neither — and wherever the session turned autopilot off, whatever the instance says.
+func TestHarnessLeavesACallNobodyVouchedForToAReader(t *testing.T) {
 	ctx := context.Background()
-	previousAutopilot, previousReview := setting.Agent.Autopilot, setting.Agent.ReviewCalls
-	setting.Agent.Autopilot, setting.Agent.ReviewCalls = true, true
-	t.Cleanup(func() { setting.Agent.Autopilot, setting.Agent.ReviewCalls = previousAutopilot, previousReview })
+	for _, testCase := range []struct {
+		name        string
+		reviewCalls bool
+		turnedOff   bool
+		review      string
+	}{
+		{"the review said nothing", true, false, "the branch is there"},
+		{"autopilot's own review said nothing", false, false, "the branch is there"},
+		{"the review was cut off", true, false, `Sure: {"allow": true`},
+		{"the session turned autopilot off", true, true, `{"allow": true, "reason": "it is what was asked"}`},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			readerDecides(t)
+			setting.Agent.Autopilot, setting.Agent.ReviewCalls = true, testCase.reviewCalls
+			model := newScriptedModel(t, "gitea_create_branch", `{"branch":"unvouched-branch","from_branch":"main","repository":"user2/repo1"}`, "the branch is there")
+			model.review = testCase.review
+			conversation, user := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
+			require.True(t, AutopilotOf(ctx, conversation), "a session that never chose does not follow the instance")
+			if testCase.turnedOff {
+				require.NoError(t, SetConversationAutopilot(ctx, conversation, false))
+			}
+			require.NoError(t, agent_tools.SetMode(ctx, "gitea_create_branch", agent_tools.PermissionManual, true))
 
-	// the model answers the review as it answers anything else, which is no decision at all
-	// a branch of this spec's own: the fixture repository is shared with every other spec
-	model := newScriptedModel(t, "gitea_create_branch", `{"branch":"autopilot-review-branch","from_branch":"main","repository":"user2/repo1"}`, "the branch is there")
-	conversation, user := startScriptedAgent(t, model, agent_model.ConversationKindRepository, 1)
-	require.NoError(t, agent_tools.SetMode(ctx, "gitea_create_branch", agent_tools.PermissionManual, true))
-	// the fixture hooks exec the built binary with a config a unit test never has
-	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
-	require.NoError(t, os.RemoveAll(filepath.Join(gitrepo.RepoLocalPath(repo), "hooks")))
+			_, run, err := SubmitUserMessage(ctx, conversation, user.ID, "put this on a branch of its own")
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				stored, _, err := db.GetByID[agent_model.Run](ctx, run.ID)
+				return err == nil && (stored.Status == agent_model.RunStatusWaiting || !agent_model.IsRunActive(stored.Status))
+			}, 20*time.Second, 20*time.Millisecond)
 
-	run := runTurn(t, conversation, user, "put this on a branch of its own")
-	assert.Equal(t, agent_model.RunStatusSucceeded, run.Status, run.Error)
-	pending, err := PendingApprovals(ctx, conversation.ID)
-	require.NoError(t, err)
-	assert.Empty(t, pending, "a run that decides for itself left a call for a reader")
-
-	record := toolRecord(t, conversation.ID, "gitea_create_branch")
-	require.NotEmpty(t, record, "the call a run decided for itself did not run")
-	assert.Contains(t, record, "autopilot let this call through", "the transcript does not say what happened")
-	assert.Contains(t, record, "created from", "the call did not run")
+			pending, err := PendingApprovals(ctx, conversation.ID)
+			require.NoError(t, err)
+			require.Len(t, pending, 1, "the call was not put to a reader")
+			assert.Equal(t, "gitea_create_branch", pending[0].Tool)
+			assert.Empty(t, toolRecord(t, conversation.ID, "gitea_create_branch"), "a call nobody vouched for ran")
+		})
+	}
 }
 
 // A model that answers the review in words is read for the one thing that matters, and a review
