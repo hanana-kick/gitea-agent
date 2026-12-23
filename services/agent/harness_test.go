@@ -279,8 +279,8 @@ func settleRuns() {
 		cancel()
 	}
 	for _, lock := range locks {
-		lock.Lock()   // a worker holds it until its run is over
-		lock.Unlock() //nolint:staticcheck // nothing to do but wait
+		lock.Lock() // a worker holds it until its run is over
+		lock.Unlock()
 	}
 }
 
